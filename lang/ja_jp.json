@@ -43,6 +43,7 @@
   "console.setup_needed_many": "セットアップが必要です（一度だけ）：サーバーを停止し、pumpkin.toml を開いてこの {count} 行を変更してください：",
   "console.setup_each": "どの行もすでにファイル内の [角かっこ] の見出しの下にあります。保存してからサーバーを起動してください。",
   "console.setup_file": "同じ一覧が plugins/data/multiversion/pumpkin-settings.txt にあります。",
+  "console.pumpkin_port_found": "Pumpkin はポート {port} で動いています。プレイヤーはそのまま使えます。下の行を変更すると、プラグインがこのポートを引き継ぎます。",
   "console.listener": "リスナー：{reason}",
   "console.proxy_stopped": "プロキシが停止しました",
   "console.backend_not_local": "backend.address {address} はループバックアドレスではありません：ほかのマシンが Pumpkin のポートに直接届き、任意のプレイヤーとしてログインするのを防ぐのは転送用シークレットだけになります。127.0.0.1 を使うか、そのポートをファイアウォールで閉じてください。",

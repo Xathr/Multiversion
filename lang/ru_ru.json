@@ -43,6 +43,7 @@
   "console.setup_needed_many": "ТРЕБУЕТСЯ НАСТРОЙКА (один раз): остановите сервер, откройте pumpkin.toml и измените эти строки ({count}):",
   "console.setup_each": "Каждая уже есть в файле, под заголовком в [скобках]. Сохраните и запустите сервер.",
   "console.setup_file": "Тот же список находится в plugins/data/multiversion/pumpkin-settings.txt.",
+  "console.pumpkin_port_found": "Pumpkin работает на порту {port}: игроки продолжают им пользоваться, а плагин займёт его, как только эти строки будут изменены.",
   "console.listener": "listener: {reason}",
   "console.proxy_stopped": "прокси остановлен",
   "console.backend_not_local": "backend.address {address} не является локальным (loopback) адресом: другие машины могут напрямую обратиться к порту Pumpkin, и только секрет пересылки мешает им войти под любым именем. Используйте 127.0.0.1 или закройте этот порт в брандмауэре.",

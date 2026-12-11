@@ -43,6 +43,7 @@
   "console.setup_needed_many": "需要设置（仅一次）：停止服务器，打开 pumpkin.toml 并修改这 {count} 行：",
   "console.setup_each": "每一行都已在文件中，位于 [方括号] 标题之下。保存后启动服务器。",
   "console.setup_file": "同样的列表在 plugins/data/multiversion/pumpkin-settings.txt 中。",
+  "console.pumpkin_port_found": "Pumpkin 正在端口 {port} 上运行：玩家继续使用该端口，修改下面这些行后插件会接管它。",
   "console.listener": "监听器：{reason}",
   "console.proxy_stopped": "代理已停止",
   "console.backend_not_local": "backend.address {address} 不是回环地址：其他机器可以直接访问 Pumpkin 的端口，只有转发密钥能阻止它们以任意身份登录。请使用 127.0.0.1，或在防火墙中关闭该端口。",

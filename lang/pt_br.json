@@ -43,6 +43,7 @@
   "console.setup_needed_many": "CONFIGURAÇÃO NECESSÁRIA (uma única vez): pare o servidor, abra o pumpkin.toml e altere estas {count} linhas:",
   "console.setup_each": "Cada uma já está no arquivo, sob o título entre [colchetes]. Salve e depois inicie o servidor.",
   "console.setup_file": "A mesma lista está em plugins/data/multiversion/pumpkin-settings.txt.",
+  "console.pumpkin_port_found": "O Pumpkin está na porta {port}: os jogadores continuam usando-a, e o plugin assume essa porta quando estas linhas forem alteradas.",
   "console.listener": "listener: {reason}",
   "console.proxy_stopped": "proxy parado",
   "console.backend_not_local": "backend.address {address} não é um endereço de loopback: outras máquinas podem alcançar a porta do Pumpkin diretamente, e o segredo de encaminhamento é a única coisa que as impede de entrar como qualquer jogador. Use 127.0.0.1 ou feche essa porta no firewall.",

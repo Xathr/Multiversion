@@ -44,6 +44,8 @@ struct ProxyHandler {
     roster: (u64, u64),
     /// The update check or download in progress, and the id the reactor reports it under.
     update: Option<(u32, crate::updater::Flow)>,
+    /// Setup steps waiting for the search for Pumpkin's port to end.
+    setup_waiting: Option<Vec<crate::config::Need>>,
     /// The check of Pumpkin's settings that runs once after start.
     setup: crate::setup_check::Check,
     /// New connections per address, for limits.max_connections_per_ip_per_10s.
@@ -129,12 +131,17 @@ impl ProxyHandler {
                 crate::color::good(&crate::i18n::console("console.setup_passed", &[])),
                 crate::color::dim(&crate::i18n::console("console.setup_passed_detail", &[("address", &self.backend_addr.to_string())]))
             )),
-            Verdict::Needs(needs) => {
-                for line in crate::config::setup_message(&self.config, &needs) {
-                    log::warn(&line);
-                }
-                log::warn(&crate::i18n::console("console.setup_blocked", &[]));
+            // Pumpkin is not on the backend address yet: find the port it is on first, so the
+            // steps name the one players use (see `tick`).
+            Verdict::Needs(needs) if needs.contains(&crate::config::Need::Address) => {
+                let skip: Vec<u16> = [&self.config.listen.address, &self.config.backend.address].iter().filter_map(|a| crate::config::port_of(a)).collect();
+                crate::port_finder::start(&skip);
+                // With Pumpkin out of reach its other settings cannot be checked; on a first
+                // setup they all still need changing, so all are listed, for one restart.
+                let _ = needs;
+                self.setup_waiting = Some(crate::config::ALL_NEEDS.to_vec());
             }
+            Verdict::Needs(needs) => print_setup_steps(&self.config, &needs),
             Verdict::Unclear(why) => log::info(&crate::color::dim(&crate::i18n::console("console.setup_unclear", &[("reason", &why)]))),
         }
     }
@@ -391,10 +398,24 @@ pub fn tick() {
             proxy.handler.conns.values().filter(in_game).map(|c| crate::status::Online { name: c.username.clone(), protocol: c.client_version.protocol, version: c.client_version.name() }).collect(),
         );
     }
+    if proxy.handler.setup_waiting.is_some()
+        && let Some(outcome) = crate::port_finder::tick()
+    {
+        let config = crate::port_finder::apply(outcome, &proxy.handler.config);
+        print_setup_steps(&config, &proxy.handler.setup_waiting.take().unwrap_or_default());
+    }
     if proxy.reactor.stopped() {
         log::info(&crate::color::warn(&crate::i18n::console("console.proxy_stopped", &[])));
         *guard = None;
     }
+}
+
+/// The setup steps still to do, and that players cannot join until then.
+fn print_setup_steps(config: &Config, needs: &[crate::config::Need]) {
+    for line in crate::config::setup_message(config, needs) {
+        log::warn(&line);
+    }
+    log::warn(&crate::i18n::console("console.setup_blocked", &[]));
 }
 
 /// Sets the proxy up (keys for online mode, listener). After this, `tick` drives it. `Ok(false)` if the public
@@ -427,6 +448,7 @@ pub fn start(config: Config) -> Result<bool, String> {
         roster: (0, 0),
         rate: crate::ratelimit::ConnectionRate::default(),
         update: None,
+        setup_waiting: None,
         setup: crate::setup_check::Check::default(),
     };
     *PROXY.lock().unwrap_or_else(|p| p.into_inner()) = Some(Proxy { reactor, handler });

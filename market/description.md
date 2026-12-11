@@ -47,14 +47,14 @@
 ## Setup
 
 1. Put `Multiversion.wasm` in your server's `plugins/` folder and start the server.
-2. The console lists the four lines to change in `pumpkin.toml`, each with the heading it sits under. The same list is saved as `plugins/data/multiversion/pumpkin-settings.txt`.
+2. The plugin finds the port Pumpkin is on (the one your players use), then the console lists the four lines to change in `pumpkin.toml`, each with the heading it sits under. The same list is saved as `plugins/data/multiversion/pumpkin-settings.txt`.
 3. Stop the server, change those lines in `pumpkin.toml`, and start it again. The console prints `setup check passed`, or lists only the lines that are still wrong.
 
-It is the same on Linux and Windows. Players keep connecting to port 25565 as before; keep port 25566 closed in your firewall. Plugins can only write their own folder, which is why the `pumpkin.toml` edit is yours to make.
+It is the same on Linux and Windows. Players keep connecting to the port they always used; keep the local port Pumpkin moves to closed in your firewall. `pumpkin-settings.txt` names both ports for your server. Plugins can only write their own folder, which is why the `pumpkin.toml` edit is yours to make.
 
 ## Why Pumpkin moves to a second, local port
 
-Players still connect to your normal port (25565) and nothing new has to be opened in your firewall. The plugin listens there, translates, and passes the traffic to Pumpkin on a port only the server itself can reach (25566).
+Players still connect to your normal port, whichever it is, and nothing new has to be opened in your firewall. The plugin finds the port Pumpkin was on and listens there, translates, and passes the traffic to Pumpkin on a port only the server itself can reach (25566, or the next free one if that is taken).
 
 It works this way because the Pumpkin release this plugin is built for turns an older client away before any plugin sees its packets, so the plugin has to take the connections itself. Pumpkin is adding a way for plugins to translate packets inside the server, the way ViaVersion does on Paper. It is not part of a released plugin API yet. When it is, Multiversion can use it and the second port can go.
 

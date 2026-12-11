@@ -43,6 +43,7 @@
   "console.setup_needed_many": "설정 필요 (한 번만): 서버를 중지하고 pumpkin.toml을 열어 이 {count}개 줄을 변경하세요:",
   "console.setup_each": "각 줄은 이미 파일 안의 [대괄호] 제목 아래에 있습니다. 저장한 뒤 서버를 시작하세요.",
   "console.setup_file": "같은 목록이 plugins/data/multiversion/pumpkin-settings.txt에 있습니다.",
+  "console.pumpkin_port_found": "Pumpkin은 포트 {port}에서 실행 중입니다. 플레이어는 계속 이 포트를 쓰며, 아래 줄을 바꾸면 플러그인이 이 포트를 넘겨받습니다.",
   "console.listener": "리스너: {reason}",
   "console.proxy_stopped": "프록시가 중지되었습니다",
   "console.backend_not_local": "backend.address {address}은(는) 루프백 주소가 아닙니다: 다른 컴퓨터가 Pumpkin의 포트에 직접 접근할 수 있으며, 아무 플레이어로나 로그인하는 것을 막는 것은 전달 시크릿뿐입니다. 127.0.0.1을 사용하거나 방화벽에서 해당 포트를 닫으세요.",

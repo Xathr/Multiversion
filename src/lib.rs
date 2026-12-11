@@ -16,6 +16,7 @@ pub mod crypto;
 pub mod i18n;
 pub mod net;
 pub mod platform;
+pub mod port_finder;
 pub mod proto;
 pub mod ratelimit;
 pub mod report;
@@ -249,6 +250,7 @@ mod plugin {
         fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
             let folder = context.get_data_folder();
             let path = format!("{folder}/config.toml");
+            crate::config::set_folder(&folder);
             let config = crate::config::Config::load_or_create(&path).map_err(|e| format!("multiversion: {e}"))?;
             crate::color::set_enabled(config.console_colors);
             crate::config::set_active(config.clone());
@@ -339,13 +341,24 @@ mod plugin {
                     introduce();
                 });
             } else {
-                // Pumpkin still holds the public port: this is a first start. Stay loaded and say
-                // what to do, rather than fail with an error.
-                for line in crate::config::setup_message(&config, &crate::config::ALL_NEEDS) {
-                    crate::log::warn(&line);
-                }
-                crate::log::warn(&crate::i18n::console("console.setup_idle", &[]));
+                // The public port is taken, which on a first start means Pumpkin has it. Stay
+                // loaded and say what to do, rather than fail with an error; first find which
+                // port Pumpkin is on, so the steps name the one players use.
+                let backend = crate::config::port_of(&config.backend.address).unwrap_or(0);
+                crate::port_finder::start(&[backend]);
+                let config = config.clone();
+                context.schedule_repeating_task(1, 1, move |_server| {
+                    if let Some(outcome) = crate::port_finder::tick() {
+                        let config = crate::port_finder::apply(outcome, &config);
+                        for line in crate::config::setup_message(&config, &crate::config::ALL_NEEDS) {
+                            crate::log::warn(&line);
+                        }
+                        crate::log::warn(&crate::i18n::console("console.setup_idle", &[]));
+                    }
+                });
             }
+            // A server-list request the plugin sent to find Pumpkin's port comes back here.
+            context.register_event_handler::<pumpkin_plugin_api::events::ServerListPingEvent, _>(PortCheck, EventPriority::Lowest, false)?;
             // Bedrock players reach Pumpkin directly; log their version and device the same way.
             context.register_event_handler::<pumpkin_plugin_api::events::PlayerJoinEvent, _>(crate::bedrock_log::JoinLog, pumpkin_plugin_api::events::EventPriority::Lowest, false)?;
             context.register_event_handler::<pumpkin_plugin_api::events::PlayerLeaveEvent, _>(crate::bedrock_log::LeaveLog, pumpkin_plugin_api::events::EventPriority::Lowest, false)?;
@@ -355,6 +368,16 @@ mod plugin {
         fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
             crate::proxy::request_stop();
             Ok(())
+        }
+    }
+
+    /// Hears the plugin's own server-list requests (see `port_finder`).
+    struct PortCheck;
+
+    impl EventHandler<pumpkin_plugin_api::events::ServerListPingEvent> for PortCheck {
+        fn handle(&self, _server: Server, e: <pumpkin_plugin_api::events::ServerListPingEvent as FromIntoEvent>::Data) -> <pumpkin_plugin_api::events::ServerListPingEvent as FromIntoEvent>::Data {
+            crate::port_finder::note_ping(&e.hostname);
+            e
         }
     }
 

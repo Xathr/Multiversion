@@ -72,7 +72,10 @@ player (26.2) ──► plugin listener :25565 ──► translator chain ──
 ```
 
 1. **Listener.** On load the plugin binds the public port (`[listen].address`) and Pumpkin itself
-   is moved to a localhost-only port. The proxy loop runs in a scheduled task, so it never touches
+   is moved to a localhost-only port. Before setup, the plugin finds the port Pumpkin is on and
+   makes that the public port: a plugin may not read `pumpkin.toml`, so it sends each local port a
+   server-list request with the port in the address it asks for, and its own Pumpkin's server-list
+   event tells it which one arrived. The proxy loop runs in a scheduled task, so it never touches
    the tick thread.
 2. **Login.** The plugin does the whole login with the client in the client's own version:
    encryption request, session check with Mojang (through WASI HTTP), compression. It then logs
@@ -90,7 +93,8 @@ Requirements: a Pumpkin 26.3 server (Pumpkin 0.2.2, commit `eda6944`, plugin API
 
 1. Copy `Multiversion.wasm` into your server's `plugins/` folder. The [Pumpkin Market](https://market.pumpkinmc.org/plugin/s7e5Nz2f) signs its copy, so Pumpkin loads it as verified; an unsigned build is on the [latest GitHub release](https://github.com/Xathr/Multiversion/releases/latest), or build it with `build.sh`.
 2. Start the server and answer `y` when Pumpkin asks to approve the plugin's permissions. The
-   plugin prints the lines to change in `pumpkin.toml`, for example:
+   plugin first finds the port Pumpkin is on (the one your players use, 25565 unless you changed
+   it), then prints the lines to change in `pumpkin.toml`, for example:
 
    ```
    [Multiversion] SETUP NEEDED (one time): stop the server, open pumpkin.toml and change these 4 lines:
@@ -107,12 +111,13 @@ Requirements: a Pumpkin 26.3 server (Pumpkin 0.2.2, commit `eda6944`, plugin API
 4. Start the server. The plugin checks Pumpkin's settings and prints
    `setup check passed`, or lists only the lines that are still wrong.
 
-That is the whole setup, and it is the same on Linux and Windows. Players keep connecting to port
-25565; keep 25566 closed in the firewall.
+That is the whole setup, and it is the same on Linux and Windows. Players keep connecting to the
+port they always used; keep the local port Pumpkin moves to (25566 in the example) closed in the
+firewall. `pumpkin-settings.txt` names both ports for your server.
 
 Why the edit is yours to make: Pumpkin lets a plugin write only inside its own data folder, so the
 plugin cannot change `pumpkin.toml` itself. The first line moves Pumpkin to a local port so the
-plugin can take over 25565; the other three make Pumpkin accept the signed player identity the
+plugin can take over the port players use; the other three make Pumpkin accept the signed player identity the
 plugin forwards.
 
 Two optional settings are listed in `pumpkin-settings.txt`: turning off Pumpkin's compression on
@@ -209,7 +214,7 @@ console_colors = true              # false = plain console text
 language = "auto"                  # a locale with a file in lang/ ("de_de"), or "auto": see Languages below
 
 [listen]
-address = "0.0.0.0:25565"          # public port players use
+address = "0.0.0.0:25565"          # public port players use: the port Pumpkin was on
 
 [backend]
 address = "127.0.0.1:25566"        # Pumpkin's networking.java.address

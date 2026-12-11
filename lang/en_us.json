@@ -43,6 +43,7 @@
   "console.setup_needed_many": "SETUP NEEDED (one time): stop the server, open pumpkin.toml and change these {count} lines:",
   "console.setup_each": "Each is already in the file, under the heading in [brackets]. Save, then start the server.",
   "console.setup_file": "The same list is in plugins/data/multiversion/pumpkin-settings.txt.",
+  "console.pumpkin_port_found": "Pumpkin is on port {port}: players keep using it, and the plugin takes it over once these lines are changed.",
   "console.listener": "listener: {reason}",
   "console.proxy_stopped": "proxy stopped",
   "console.backend_not_local": "backend.address {address} is not a loopback address: other machines can reach Pumpkin's port directly, and the forwarding secret is all that stops them logging in as anyone. Use 127.0.0.1, or firewall that port.",

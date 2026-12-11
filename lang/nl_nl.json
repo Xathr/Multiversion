@@ -43,6 +43,7 @@
   "console.setup_needed_many": "INSTELLEN NODIG (eenmalig): stop de server, open pumpkin.toml en wijzig deze {count} regels:",
   "console.setup_each": "Elke regel staat al in het bestand, onder de kop tussen [haken]. Sla op en start daarna de server.",
   "console.setup_file": "Dezelfde lijst staat in plugins/data/multiversion/pumpkin-settings.txt.",
+  "console.pumpkin_port_found": "Pumpkin draait op poort {port}: spelers blijven die gebruiken, en de plugin neemt hem over zodra deze regels zijn aangepast.",
   "console.listener": "listener: {reason}",
   "console.proxy_stopped": "proxy gestopt",
   "console.backend_not_local": "backend.address {address} is geen loopback-adres: andere machines kunnen de poort van Pumpkin rechtstreeks bereiken, en alleen het doorstuurgeheim houdt hen tegen om als wie dan ook in te loggen. Gebruik 127.0.0.1 of sluit die poort af in de firewall.",

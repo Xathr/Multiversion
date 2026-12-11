@@ -43,6 +43,7 @@
   "console.setup_needed_many": "WYMAGANA KONFIGURACJA (jednorazowo): zatrzymaj serwer, otwórz pumpkin.toml i zmień te linie ({count}):",
   "console.setup_each": "Każda jest już w pliku, pod nagłówkiem w [nawiasach]. Zapisz, a potem uruchom serwer.",
   "console.setup_file": "Ta sama lista jest w plugins/data/multiversion/pumpkin-settings.txt.",
+  "console.pumpkin_port_found": "Pumpkin działa na porcie {port}: gracze dalej go używają, a wtyczka przejmie go po zmianie tych linii.",
   "console.listener": "listener: {reason}",
   "console.proxy_stopped": "proxy zatrzymane",
   "console.backend_not_local": "backend.address {address} nie jest adresem pętli zwrotnej: inne komputery mogą bezpośrednio dotrzeć do portu Pumpkin, a tylko sekret przekazywania powstrzymuje je przed zalogowaniem się jako dowolny gracz. Użyj 127.0.0.1 albo zablokuj ten port w zaporze.",

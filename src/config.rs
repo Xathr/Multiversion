@@ -184,6 +184,17 @@ impl Default for Logging {
 }
 
 static ACTIVE: std::sync::OnceLock<Config> = std::sync::OnceLock::new();
+static FOLDER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Where config.toml and the plugin's other files are. Set once when the plugin loads.
+pub fn set_folder(folder: &str) {
+    let _ = FOLDER.set(folder.to_string());
+}
+
+/// The plugin's data folder (empty before load).
+pub fn folder() -> &'static str {
+    FOLDER.get().map_or("", String::as_str)
+}
 
 /// Makes `config` the one `get()` returns. Called once when the plugin loads.
 pub fn set_active(config: Config) {
@@ -197,9 +208,9 @@ pub fn get() -> &'static Config {
 }
 
 pub const FILE_HEADER: &str = "# multiversion: lets other Minecraft versions join this Pumpkin server.\n\
-# Players connect to [listen].address; the plugin translates their protocol and forwards them to\n\
-# Pumpkin at [backend].address. In pumpkin.toml set:\n\
-#   [networking.java]            address = \"127.0.0.1:25566\"   online_mode = false\n\
+# Players connect to [listen].address, the port Pumpkin was on; the plugin translates their\n\
+# protocol and forwards them to Pumpkin at [backend].address. In pumpkin.toml set:\n\
+#   [networking.java]            address = <[backend].address below>   online_mode = false\n\
 #   [networking.proxy]           enabled = true\n\
 #   [networking.proxy.velocity]  enabled = true   secret = \"<same as forwarding_secret below>\"\n\
 #   [networking.java.compression] enabled = false   (skip this if [backend].pumpkin_compression = true)\n\
@@ -415,6 +426,63 @@ pub fn fill_missing(text: &str, cfg: &Config) -> Option<String> {
         out.push('\n');
     }
     Some(out)
+}
+
+/// The port of an address like `0.0.0.0:25565`.
+pub fn port_of(address: &str) -> Option<u16> {
+    address.rsplit_once(':').and_then(|(_, port)| port.parse().ok())
+}
+
+/// `address` with its port changed to `port`.
+fn with_port(address: &str, port: u16) -> String {
+    match address.rsplit_once(':') {
+        Some((host, _)) => format!("{host}:{port}"),
+        None => format!("{address}:{port}"),
+    }
+}
+
+/// The config once Pumpkin was found on `pumpkin_port`: the plugin takes that port over, so
+/// players keep using it, and Pumpkin moves to a free local one (`free` says whether a port is).
+/// `None` when nothing changes.
+pub fn take_over_port(cfg: &Config, pumpkin_port: u16, free: impl Fn(u16) -> bool) -> Option<Config> {
+    let mut new = cfg.clone();
+    new.listen.address = with_port(&cfg.listen.address, pumpkin_port);
+    let backend = port_of(&cfg.backend.address).unwrap_or(25566);
+    if backend == pumpkin_port || !free(backend) {
+        let next = (pumpkin_port.saturating_add(1)..=u16::MAX).chain(1024..pumpkin_port).find(|p| *p != pumpkin_port && free(*p)).unwrap_or(backend);
+        new.backend.address = with_port(&cfg.backend.address, next);
+    }
+    (new.listen.address != cfg.listen.address || new.backend.address != cfg.backend.address).then_some(new)
+}
+
+/// config.toml with `[listen]` and `[backend]` addresses set to those of `cfg`; comments and
+/// everything else are kept.
+pub fn with_addresses(text: &str, cfg: &Config) -> String {
+    let mut section = String::new();
+    let mut out = String::with_capacity(text.len() + 16);
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            section = trimmed.trim_end().trim_start_matches('[').split(']').next().unwrap_or("").trim().to_string();
+        }
+        let wanted = match section.as_str() {
+            "listen" => Some(&cfg.listen.address),
+            "backend" => Some(&cfg.backend.address),
+            _ => None,
+        };
+        let key = trimmed.split('=').next().unwrap_or("").trim();
+        match wanted {
+            Some(address) if key == "address" && trimmed.contains('=') => {
+                let indent = &line[..line.len() - trimmed.len()];
+                // whatever follows the value (a comment) stays
+                let after = trimmed.split_once('"').and_then(|(_, rest)| rest.split_once('"')).map_or("", |(_, rest)| rest.trim_end_matches(['\r', '\n']));
+                let end = if line.ends_with("\r\n") { "\r\n" } else if line.ends_with('\n') { "\n" } else { "" };
+                out.push_str(&format!("{indent}address = \"{address}\"{after}{end}"));
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
 }
 
 /// A pumpkin.toml line the plugin depends on.
@@ -706,5 +774,44 @@ mod snippet_tests {
             assert!(file.contains(line.as_str()), "{line} is in the settings file");
         }
         assert!(file.contains("1. Stop the server.") && file.contains("Keep port 25566 closed"));
+    }
+
+    #[test]
+    fn the_plugin_takes_over_the_port_pumpkin_was_found_on() {
+        let cfg = Config::default();
+        let everything_free = |_| true;
+        // Pumpkin is on the default port: nothing changes
+        assert!(take_over_port(&cfg, 25565, everything_free).is_none());
+        // on another port: players keep it, and the backend stays where it was
+        let moved = take_over_port(&cfg, 25570, everything_free).unwrap();
+        assert_eq!((moved.listen.address.as_str(), moved.backend.address.as_str()), ("0.0.0.0:25570", "127.0.0.1:25566"));
+        let file = pumpkin_snippet(&moved);
+        assert!(file.contains("Players keep connecting to port 25570. Keep port 25566 closed"));
+        // on the backend's port, or with the backend's port taken: the next free one after it
+        let moved = take_over_port(&cfg, 25566, everything_free).unwrap();
+        assert_eq!((moved.listen.address.as_str(), moved.backend.address.as_str()), ("0.0.0.0:25566", "127.0.0.1:25567"));
+        let moved = take_over_port(&cfg, 30000, |p| p != 25566 && p != 30001).unwrap();
+        assert_eq!(moved.backend.address, "127.0.0.1:30002");
+        assert_eq!(setup_lines(&moved, &[Need::Address])[0], "[networking.java]             address = \"127.0.0.1:30002\"");
+        // the host part of the public address is kept
+        let mut own = cfg.clone();
+        own.listen.address = "192.168.1.5:25565".into();
+        assert_eq!(take_over_port(&own, 25570, everything_free).unwrap().listen.address, "192.168.1.5:25570");
+        // with no free port to be found the backend is left as it is
+        assert_eq!(take_over_port(&cfg, 25570, |_| false).unwrap().backend.address, cfg.backend.address);
+    }
+
+    #[test]
+    fn only_the_two_address_lines_are_rewritten() {
+        let text = "# my notes\n[listen]\naddress = \"0.0.0.0:25565\"  # public\n\n[backend]\naddress = \"127.0.0.1:25566\"\nforwarding_secret = \"x\"\n\n[status]\naddress = \"keep\"\n";
+        let mut cfg = Config::default();
+        cfg.listen.address = "0.0.0.0:25570".into();
+        cfg.backend.address = "127.0.0.1:25571".into();
+        assert_eq!(
+            with_addresses(text, &cfg),
+            "# my notes\n[listen]\naddress = \"0.0.0.0:25570\"  # public\n\n[backend]\naddress = \"127.0.0.1:25571\"\nforwarding_secret = \"x\"\n\n[status]\naddress = \"keep\"\n"
+        );
+        let read: Config = toml::from_str(&with_addresses(text, &cfg)).unwrap();
+        assert_eq!((read.listen.address, read.backend.address), (cfg.listen.address, cfg.backend.address));
     }
 }

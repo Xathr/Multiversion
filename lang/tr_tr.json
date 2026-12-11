@@ -43,6 +43,7 @@
   "console.setup_needed_many": "KURULUM GEREKLİ (bir kez): sunucuyu durdurun, pumpkin.toml dosyasını açın ve şu {count} satırı değiştirin:",
   "console.setup_each": "Her biri dosyada zaten var, [köşeli parantez] içindeki başlığın altında. Kaydedin, sonra sunucuyu başlatın.",
   "console.setup_file": "Aynı liste plugins/data/multiversion/pumpkin-settings.txt dosyasında.",
+  "console.pumpkin_port_found": "Pumpkin {port} portunda: oyuncular onu kullanmaya devam eder, bu satırlar değiştirilince eklenti bu portu devralır.",
   "console.listener": "listener: {reason}",
   "console.proxy_stopped": "proxy durduruldu",
   "console.backend_not_local": "backend.address {address} bir geri döngü (loopback) adresi değil: başka makineler Pumpkin'in bağlantı noktasına doğrudan ulaşabilir ve herhangi biri olarak giriş yapmalarını yalnızca iletme sırrı engeller. 127.0.0.1 kullanın veya bu bağlantı noktasını güvenlik duvarında kapatın.",
