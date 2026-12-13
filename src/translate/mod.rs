@@ -122,11 +122,16 @@ pub struct Chain {
 impl Chain {
     /// Builds the chain for `client`, or `None` if the version is not supported.
     pub fn for_client(client: Version) -> Option<Chain> {
-        if client == BACKEND {
+        Self::between(BACKEND, client)
+    }
+
+    /// The steps from the server's `backend` version down to `client`.
+    pub fn between(backend: Version, client: Version) -> Option<Chain> {
+        if client == backend {
             return Some(Chain { steps: Vec::new(), client, replies: Vec::new() });
         }
         let mut steps: Vec<Box<dyn Translator>> = Vec::new();
-        let mut current = BACKEND;
+        let mut current = backend;
         while current != client {
             let step = make_step(current)?;
             current = step.to();
@@ -207,6 +212,7 @@ impl Chain {
 /// The translator that takes `from` one step down, if implemented.
 fn make_step(from: Version) -> Option<Box<dyn Translator>> {
     match from.protocol {
+        778 => Some(Box::new(v26_3::V26_4To26_3::new())),
         777 => Some(Box::new(v26_2::V26_3To26_2::new())),
         776 => Some(Box::new(v26_1::V26_2To26_1::new())),
         768 => Some(Box::new(v1_21::V1_21_2To1_21::new())),
@@ -236,6 +242,12 @@ fn make_step(from: Version) -> Option<Box<dyn Translator>> {
         736 => Some(Box::new(v1_16_1::V1_16_1To1_16::new())),
         _ => None,
     }
+}
+
+/// A chain that starts at 26.3, for the tests whose packets are written in 26.3's layout.
+#[cfg(test)]
+pub(crate) fn chain_from_26_3(client: Version) -> Option<Chain> {
+    Chain::between(Version { protocol: 777 }, client)
 }
 
 /// Every protocol `Chain::for_client` can build, newest first. A step registered below a gap
@@ -339,7 +351,7 @@ mod chain_tests {
     /// Clients with a configuration phase answer for themselves: no replies, no emulation.
     #[test]
     fn chains_with_configuration_have_no_replies() {
-        let mut chain = Chain::for_client(Version { protocol: 766 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 766 }).unwrap();
         assert!(!chain.emulates_configuration());
         assert!(chain.login_acknowledged().unwrap().is_empty());
         let mut w = Writer::new();
@@ -380,7 +392,7 @@ mod chain_tests {
         written.extend_from_slice(&[10, 0, 1]);
         for pattern in [&by_id[..], &written[..]] {
             for (protocol, want) in [(776, ghost(pattern)), (770, [&[1u8, 4, 0, 0, 0, 5, 0, 0][..], pattern, &[0]].concat()), (769, vec![1, 4, 0, 0, 0, 5, 0, 0, 0, 0])] {
-                let mut chain = Chain::for_client(Version { protocol }).unwrap();
+                let mut chain = crate::translate::chain_from_26_3(Version { protocol }).unwrap();
                 let out = chain.clientbound(State::Play, Packet::new(PLACE_GHOST_RECIPE, ghost(pattern))).unwrap();
                 assert_eq!(out.len(), 1, "{protocol}");
                 assert_eq!(out[0].payload, want, "{protocol}");
@@ -398,20 +410,20 @@ mod chain_tests {
             w.into_inner()
         };
         for protocol in [763, 764, 765, 768, 775] {
-            assert_eq!(crate::proto::login::login_finished(protocol, 7, "Steve", &props, 9), base, "protocol {protocol}");
+            assert_eq!(crate::proto::login::login_finished(protocol, 7, "Steve", &props, 9, 0), base, "protocol {protocol}");
         }
         let mut strict = base.clone();
         strict.push(1);
-        assert_eq!(crate::proto::login::login_finished(766, 7, "Steve", &props, 9), strict);
+        assert_eq!(crate::proto::login::login_finished(766, 7, "Steve", &props, 9, 0), strict);
         let mut session = base.clone();
         session.extend_from_slice(&9u128.to_be_bytes());
-        assert_eq!(crate::proto::login::login_finished(777, 7, "Steve", &props, 9), session);
+        assert_eq!(crate::proto::login::login_finished(777, 7, "Steve", &props, 9, 0), session);
     }
 
     /// A 26.3 block update for pink petals, through every step down to 1.21.4.
     #[test]
     fn pink_petals_block_update_reaches_1_21_4() {
-        let mut chain = Chain::for_client(Version { protocol: 769 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 769 }).unwrap();
         let mut w = Writer::new();
         w.i64(0); // position
         w.varint(33664); // pink_petals[facing=north,flower_amount=1] in 26.3
@@ -461,7 +473,7 @@ mod chain_tests {
         for _ in 0..4 { w.varint(0); } // light masks
         w.varint(0);
         w.varint(0);
-        let mut chain = Chain::for_client(Version { protocol: 769 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 769 }).unwrap();
         let out = chain.clientbound(State::Play, Packet::new(v26_2::ids::new::LEVEL_CHUNK_WITH_LIGHT, w.into_inner())).unwrap();
         let mut r = Reader::new(&out[0].payload);
         r.i32().unwrap();
@@ -485,7 +497,7 @@ mod chain_tests {
 
     #[test]
     fn pink_petals_section_update_reaches_1_21_4() {
-        let mut chain = Chain::for_client(Version { protocol: 769 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 769 }).unwrap();
         let mut w = Writer::new();
         w.i64(0); // section position
         w.varint(1);
@@ -514,7 +526,7 @@ mod chain_tests {
     #[test]
     fn new_disc_round_trips_through_1_20_5() {
         let disc = data_26_2::NEW_ITEM_NAMES.iter().position(|n| *n == "music_disc_creator").unwrap() as i32;
-        let mut chain = Chain::for_client(Version { protocol: 766 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 766 }).unwrap();
         let mut w = Writer::new();
         w.varint(0).varint(1).i16(36);
         w.varint(1).varint(disc).varint(0).varint(0);
@@ -544,7 +556,7 @@ mod chain_tests {
     /// client (in the server's version) and the client never sees it.
     #[test]
     fn known_packs_are_answered_for_1_20_3() {
-        let mut chain = Chain::for_client(Version { protocol: 765 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 765 }).unwrap();
         let mut w = Writer::new();
         w.varint(1).string("minecraft").string("core").string("26.3");
         let out = chain.clientbound(State::Configuration, Packet::new(0x0F, w.into_inner())).unwrap(); // 26.3 select_known_packs
@@ -559,7 +571,7 @@ mod chain_tests {
     /// server with its components, and a named item from the server comes back unchanged.
     #[test]
     fn creative_sword_round_trips_through_1_20_3() {
-        let mut chain = Chain::for_client(Version { protocol: 765 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 765 }).unwrap();
         let mut reg = Writer::new();
         reg.string("minecraft:enchantment").varint(2).string("minecraft:protection").bool(false).string("minecraft:sharpness").bool(false);
         chain.clientbound(State::Configuration, Packet::new(v26_2::ids::new::CONFIG_REGISTRY_DATA, reg.into_inner())).unwrap();
@@ -633,7 +645,7 @@ mod chain_tests {
     /// 1.21's data-driven registries never reach a 1.20.5 client.
     #[test]
     fn new_registries_do_not_reach_1_20_5() {
-        let mut chain = Chain::for_client(Version { protocol: 766 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 766 }).unwrap();
         for name in ["minecraft:enchantment", "minecraft:painting_variant", "minecraft:jukebox_song"] {
             let mut w = Writer::new();
             w.string(name);
@@ -677,7 +689,7 @@ mod block_state_coverage {
     fn no_state_falls_back_to_stone_on_1_21() {
         let mut stone = Vec::new();
         for s in 2..35723 {
-            let mut chain = Chain::for_client(Version { protocol: 767 }).unwrap();
+            let mut chain = crate::translate::chain_from_26_3(Version { protocol: 767 }).unwrap();
             let mut w = Writer::new();
             w.i64(0);
             w.varint(s);
@@ -695,7 +707,7 @@ mod block_state_coverage {
     /// to stone unless it is stone itself.
     #[test]
     fn every_state_reaches_1_20_5() {
-        let mut chain = Chain::for_client(Version { protocol: 766 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 766 }).unwrap();
         let mut stone = Vec::new();
         for s in 2..35723 {
             let mut w = Writer::new();
@@ -720,7 +732,7 @@ mod block_state_coverage {
     /// to stone unless it is stone itself.
     #[test]
     fn every_state_reaches_1_20_3() {
-        let mut chain = Chain::for_client(Version { protocol: 765 }).unwrap();
+        let mut chain = crate::translate::chain_from_26_3(Version { protocol: 765 }).unwrap();
         let mut stone = Vec::new();
         for s in 2..35723 {
             let mut w = Writer::new();
@@ -739,8 +751,8 @@ mod block_state_coverage {
         assert!(stone.is_empty(), "states shown as stone: {stone:?}");
         assert!(super::is_supported(Version { protocol: 765 }));
         let oldest = super::KNOWN.iter().min_by_key(|k| k.protocol).unwrap().name;
-        assert_eq!(super::supported_range(), format!("{oldest}-26.3"));
-        assert_eq!(super::allowed_range(&crate::config::Versions::default()), format!("{oldest}-26.3"));
+        assert_eq!(super::supported_range(), format!("{oldest}-26.4"));
+        assert_eq!(super::allowed_range(&crate::config::Versions::default()), format!("{oldest}-26.4"));
     }
 }
 #[cfg(test)]
@@ -801,7 +813,7 @@ mod creative_slot_items {
         ];
         for (protocol, id, items, comps) in cases {
             let payload = creative_bundle(items, comps, protocol >= 770);
-            let mut chain = Chain::for_client(Version { protocol }).unwrap();
+            let mut chain = crate::translate::chain_from_26_3(Version { protocol }).unwrap();
             let out = chain
                 .serverbound(State::Play, Packet::new(id, payload))
                 .unwrap_or_else(|e| panic!("protocol {protocol}: {e}"));
@@ -886,7 +898,7 @@ mod loaded_crossbow {
             (767, &data_1_21::OLD_ITEM_NAMES[..], &data_1_21::OLD_COMPONENT_NAMES[..]),
             (766, &data_1_20_5::OLD_ITEM_NAMES[..], &data_1_20_5::OLD_COMPONENT_NAMES[..]),
         ] {
-            let mut chain = Chain::for_client(Version { protocol }).unwrap();
+            let mut chain = crate::translate::chain_from_26_3(Version { protocol }).unwrap();
             let out = chain.clientbound(State::Play, packet.clone()).unwrap();
             let mut r = Reader::new(&out[0].payload);
             r.varint().unwrap();
@@ -936,7 +948,7 @@ mod placed_painting {
         assert_eq!(fixed.len(), packet.payload.len());
         assert_eq!(fixed[fixed.len() - 5..], packet.payload[packet.payload.len() - 5..], "the rest is untouched");
         for protocol in [776, 774, 769, 767, 765, 763, 761, 759] {
-            let mut chain = Chain::for_client(Version { protocol }).unwrap();
+            let mut chain = crate::translate::chain_from_26_3(Version { protocol }).unwrap();
             let out = chain.clientbound(State::Play, packet.clone()).unwrap_or_else(|e| panic!("protocol {protocol}: {e}"));
             assert_eq!(position(&out[0].payload), (10.0, 64.0, -7.0), "protocol {protocol}");
         }
@@ -946,29 +958,18 @@ mod placed_painting {
         assert!(native.repair_native(&Packet::new(v26_2::ids::new::ADD_ENTITY, w.into_inner())).is_none());
     }
 
-    /// Pumpkin sends a painting's variant as a plain registry id; clients expect the id plus one
-    /// (0 means a definition follows). Its first painting therefore disconnected every client.
+    /// Pumpkin writes a painting's variant as a registry entry (the id plus one, 0 meaning a
+    /// definition follows), which is what 1.20.5 and newer clients read; older ones read the id.
     #[test]
-    fn painting_variant_reaches_every_client_as_id_plus_one() {
-        for raw in [0, 5] {
+    fn painting_variant_reaches_every_client_as_pumpkin_wrote_it() {
+        for holder in [1, 6] {
             let mut w = Writer::new();
             w.varint(321); // entity id
-            w.u8(8).varint(v26_2::entity_type_painting_variant()).varint(raw);
+            w.u8(8).varint(v26_2::entity_type_painting_variant()).varint(holder);
             w.u8(0xff);
-            let packet = Packet::new(v26_2::ids::new::SET_ENTITY_DATA, w.into_inner());
+            let packet = Packet::new(v26_3::ids::new::SET_ENTITY_DATA, w.into_inner());
 
-            // 26.3: Pumpkin's packet with only that value changed.
-            let fixed = v26_2::V26_3To26_2::new().repair_native(&packet).expect("corrected for 26.3 clients");
-            let mut r = Reader::new(&fixed);
-            assert_eq!(r.varint().unwrap(), 321);
-            assert_eq!(r.u8().unwrap(), 8);
-            r.varint().unwrap();
-            assert_eq!(r.varint().unwrap(), raw + 1);
-            assert_eq!(r.u8().unwrap(), 0xff);
-            assert!(r.is_empty());
-
-            // Translated clients: the packet survives the whole chain and carries id + 1.
-            for protocol in [776, 774, 769, 767, 765, 763] {
+            for protocol in [778, 777, 776, 774, 769, 767, 766, 765, 763] {
                 let mut chain = Chain::for_client(Version { protocol }).unwrap();
                 let out = chain.clientbound(State::Play, packet.clone()).unwrap_or_else(|e| panic!("protocol {protocol}: {e}"));
                 assert_eq!(out.len(), 1, "protocol {protocol}");
@@ -976,12 +977,9 @@ mod placed_painting {
                 assert_eq!(r.varint().unwrap(), 321, "protocol {protocol}");
                 assert_eq!(r.u8().unwrap(), 8, "protocol {protocol}");
                 r.varint().unwrap();
-                // 1.20.5 and newer read "id plus one"; older versions read the plain id, which
-                // their own step converts to.
-                if protocol >= 766 {
-                    assert_eq!(r.varint().unwrap(), raw + 1, "protocol {protocol}: variant");
-                } else if raw == 0 {
-                    assert_eq!(r.varint().unwrap(), 0, "protocol {protocol}: variant");
+                // 1.20.5 and older read ids of their own registry, mapped by name when it is sent.
+                if protocol >= 767 {
+                    assert_eq!(r.varint().unwrap(), holder, "protocol {protocol}: variant");
                 }
             }
         }

@@ -14,6 +14,7 @@ pub mod color;
 pub mod config;
 pub mod crypto;
 pub mod i18n;
+pub mod key_exchange;
 pub mod net;
 pub mod platform;
 pub mod port_finder;
@@ -45,9 +46,8 @@ mod plugin {
     use crate::updater::{self, Job};
     use pumpkin_plugin_api::command::{Command, CommandError, CommandNode, CommandSender, ConsumedArgs};
     use pumpkin_plugin_api::commands::CommandHandler;
-    use pumpkin_plugin_api::events::{EventHandler, EventPriority, FromIntoEvent, PlayerJoinEvent};
+    use pumpkin_plugin_api::events::{EventHandler, EventPriority, EventRef, PlayerJoinEvent};
     use pumpkin_plugin_api::permission::{Permission, PermissionDefault, PermissionLevel};
-    use pumpkin_plugin_api::scheduler::SchedulerExt;
     use pumpkin_plugin_api::text::TextComponent;
     use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, Server, permissions, register_plugin};
     use std::sync::Mutex;
@@ -59,7 +59,7 @@ mod plugin {
     /// `/multiversion update [check|download]`.
     struct UpdateCommand(Option<Job>);
     impl CommandHandler for UpdateCommand {
-        fn handle(&self, sender: CommandSender, _server: Server, _args: ConsumedArgs) -> Result<i32, CommandError> {
+        async fn handle(&self, sender: CommandSender, _server: Server, _args: ConsumedArgs) -> Result<i32, CommandError> {
             let console = sender.is_console();
             // The console gets ANSI colours (if they are on) and the plugin's tag; chat gets the
             // same colours as chat colours.
@@ -111,7 +111,7 @@ mod plugin {
     /// `/multiversion status`: who is online on which version.
     struct StatusCommand;
     impl CommandHandler for StatusCommand {
-        fn handle(&self, sender: CommandSender, _server: Server, _args: ConsumedArgs) -> Result<i32, CommandError> {
+        async fn handle(&self, sender: CommandSender, _server: Server, _args: ConsumedArgs) -> Result<i32, CommandError> {
             let console = sender.is_console();
             let locale = match sender.as_player() {
                 Some(player) => player.get_locale(),
@@ -158,11 +158,12 @@ mod plugin {
     /// Tells operators about a newer version shortly after they join.
     struct UpdateNotice;
     impl EventHandler<PlayerJoinEvent> for UpdateNotice {
-        fn handle(&self, _server: Server, e: <PlayerJoinEvent as FromIntoEvent>::Data) -> <PlayerJoinEvent as FromIntoEvent>::Data {
-            let may_see = |p: &pumpkin_plugin_api::Player| p.has_permission(UPDATE_PERMISSION) || matches!(p.get_permission_level(), PermissionLevel::Three | PermissionLevel::Four);
-            if crate::config::get().updates.notify_ops && matches!(updater::status(), Status::Available { .. }) && may_see(&e.player) {
+        async fn handle(&self, _server: Server, event: EventRef<'_, PlayerJoinEvent>) {
+            let Ok(e) = event.get() else { return };
+            let may_see = e.player.has_permission(UPDATE_PERMISSION.to_string()).await || matches!(e.player.get_permission_level(), PermissionLevel::Three | PermissionLevel::Four);
+            if crate::config::get().updates.notify_ops && matches!(updater::status(), Status::Available { .. }) && may_see {
                 let id = e.player.get_id();
-                pumpkin_plugin_api::scheduler::schedule_delayed_task(JOIN_NOTICE_DELAY_TICKS, move |server| {
+                pumpkin_plugin_api::scheduler::schedule_delayed_task(JOIN_NOTICE_DELAY_TICKS, move |server| async move {
                     let Status::Available { latest, .. } = updater::status() else { return };
                     let Some(player) = server.get_player_by_uuid(id) else { return };
                     // in the language the player's game is set to
@@ -187,7 +188,6 @@ mod plugin {
                     }
                 });
             }
-            e
         }
     }
 
@@ -202,12 +202,12 @@ mod plugin {
     /// Tells perfmon (if it is installed) that Multiversion answers its report, so it is watched
     /// without the admin listing it. Tried again every minute until perfmon answers: it may
     /// load later.
-    fn introduce() {
+    async fn introduce() {
         use std::sync::atomic::Ordering::Relaxed;
         match INTRODUCE_IN.load(Relaxed) {
             u32::MAX => {}
             0 => {
-                let heard = matches!(pumpkin_plugin_api::ipc::send_ipc_message("perfmon", &crate::report::hello("multiversion")), Ok(Ok(_)));
+                let heard = matches!(pumpkin_plugin_api::ipc::send_ipc_message("perfmon".to_string(), crate::report::hello("multiversion")).await, Ok(Ok(_)));
                 INTRODUCE_IN.store(if heard { u32::MAX } else { 1200 }, Relaxed);
             }
             left => INTRODUCE_IN.store(left - 1, Relaxed),
@@ -238,7 +238,7 @@ mod plugin {
         /// The one message Multiversion answers: a performance monitor asking for its numbers.
         /// This can arrive while the proxy loop is waiting inside its turn, so it reads nothing
         /// the loop holds on to: the counts it reports are kept beside it (`proxy::CONNECTIONS`).
-        fn handle_ipc_message(&self, _sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
+        async fn handle_ipc_message(&self, _sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
             if !crate::report::is_ask(&message) {
                 return Err("multiversion only answers {\"perfmon\":1,\"ask\":\"report\"}".into());
             }
@@ -247,7 +247,7 @@ mod plugin {
             Ok(crate::report::answer("multiversion", env!("CARGO_PKG_VERSION"), memory, &[("connections", connections as f64)]))
         }
 
-        fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+        async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
             let folder = context.get_data_folder();
             let path = format!("{folder}/config.toml");
             crate::config::set_folder(&folder);
@@ -331,14 +331,14 @@ mod plugin {
                     .then(CommandNode::literal("download").execute(UpdateCommand(Some(Job::Download))))
                     .execute(UpdateCommand(None)),
             );
-            context.register_command(command.execute(UpdateCommand(None)), "update");
-            context.register_event_handler::<PlayerJoinEvent, _>(UpdateNotice, EventPriority::Lowest, false)?;
+            context.register_command(command.execute(UpdateCommand(None)), "update".to_string()).await;
+            context.register_event_handler::<PlayerJoinEvent, _>(UpdateNotice, EventPriority::Lowest, false);
             // Bind now; then run the proxy loop in short slices, one per server tick, so Pumpkin
             // can still call our other hooks (and unload us on shutdown) in between.
             if crate::proxy::start(config.clone()).map_err(|e| format!("multiversion: {e}"))? {
-                context.schedule_repeating_task(1, 1, |_server| {
+                pumpkin_plugin_api::scheduler::schedule_repeating_task(1, 1, |_server| async {
                     crate::proxy::tick();
-                    introduce();
+                    introduce().await;
                 });
             } else {
                 // The public port is taken, which on a first start means Pumpkin has it. Stay
@@ -347,7 +347,9 @@ mod plugin {
                 let backend = crate::config::port_of(&config.backend.address).unwrap_or(0);
                 crate::port_finder::start(&[backend]);
                 let config = config.clone();
-                context.schedule_repeating_task(1, 1, move |_server| {
+                pumpkin_plugin_api::scheduler::schedule_repeating_task(1, 1, move |_server| {
+                    let config = config.clone();
+                    async move {
                     if let Some(outcome) = crate::port_finder::tick() {
                         let config = crate::port_finder::apply(outcome, &config);
                         for line in crate::config::setup_message(&config, &crate::config::ALL_NEEDS) {
@@ -355,17 +357,18 @@ mod plugin {
                         }
                         crate::log::warn(&crate::i18n::console("console.setup_idle", &[]));
                     }
+                    }
                 });
             }
             // A server-list request the plugin sent to find Pumpkin's port comes back here.
-            context.register_event_handler::<pumpkin_plugin_api::events::ServerListPingEvent, _>(PortCheck, EventPriority::Lowest, false)?;
+            context.register_event_handler::<pumpkin_plugin_api::events::ServerListPingEvent, _>(PortCheck, EventPriority::Lowest, false);
             // Bedrock players reach Pumpkin directly; log their version and device the same way.
-            context.register_event_handler::<pumpkin_plugin_api::events::PlayerJoinEvent, _>(crate::bedrock_log::JoinLog, pumpkin_plugin_api::events::EventPriority::Lowest, false)?;
-            context.register_event_handler::<pumpkin_plugin_api::events::PlayerLeaveEvent, _>(crate::bedrock_log::LeaveLog, pumpkin_plugin_api::events::EventPriority::Lowest, false)?;
+            context.register_event_handler::<pumpkin_plugin_api::events::PlayerJoinEvent, _>(crate::bedrock_log::JoinLog, pumpkin_plugin_api::events::EventPriority::Lowest, false);
+            context.register_event_handler::<pumpkin_plugin_api::events::PlayerLeaveEvent, _>(crate::bedrock_log::LeaveLog, pumpkin_plugin_api::events::EventPriority::Lowest, false);
             Ok(())
         }
 
-        fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
+        async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
             crate::proxy::request_stop();
             Ok(())
         }
@@ -375,9 +378,10 @@ mod plugin {
     struct PortCheck;
 
     impl EventHandler<pumpkin_plugin_api::events::ServerListPingEvent> for PortCheck {
-        fn handle(&self, _server: Server, e: <pumpkin_plugin_api::events::ServerListPingEvent as FromIntoEvent>::Data) -> <pumpkin_plugin_api::events::ServerListPingEvent as FromIntoEvent>::Data {
-            crate::port_finder::note_ping(&e.hostname);
-            e
+        async fn handle(&self, _server: Server, event: EventRef<'_, pumpkin_plugin_api::events::ServerListPingEvent>) {
+            if let Ok(e) = event.get() {
+                crate::port_finder::note_ping(&e.hostname);
+            }
         }
     }
 

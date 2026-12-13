@@ -77,6 +77,14 @@ impl Cfb8 {
         let iv = [rk[0], rk[1], rk[2], rk[3]];
         Self { rk, iv }
     }
+    /// A stream with its own starting value instead of the key.
+    pub fn with_iv(key: [u8; 16], iv: [u8; 16]) -> Self {
+        let mut stream = Self::new(key);
+        for i in 0..4 {
+            stream.iv[i] = u32::from_be_bytes([iv[4 * i], iv[4 * i + 1], iv[4 * i + 2], iv[4 * i + 3]]);
+        }
+        stream
+    }
     /// The first byte of the register encrypted: the keystream byte.
     #[inline(always)]
     fn keystream(&self) -> u8 {

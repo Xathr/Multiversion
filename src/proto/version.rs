@@ -13,6 +13,7 @@ pub struct VersionInfo {
 /// Every version this plugin knows how to speak to a client. The newest is the backend
 /// (Pumpkin) version; everything else needs a translator in `translate/`.
 pub const KNOWN: &[VersionInfo] = &[
+    VersionInfo { protocol: 778, name: "26.4" },
     VersionInfo { protocol: 777, name: "26.3" },
     VersionInfo { protocol: 776, name: "26.2" },
     VersionInfo { protocol: 775, name: "26.1" },
@@ -43,7 +44,7 @@ pub const KNOWN: &[VersionInfo] = &[
     VersionInfo { protocol: 735, name: "1.16" },
 ];
 
-pub const BACKEND: Version = Version { protocol: 777 };
+pub const BACKEND: Version = Version { protocol: 778 };
 
 impl Version {
     pub fn name(self) -> String {

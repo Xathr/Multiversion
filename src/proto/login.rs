@@ -54,9 +54,27 @@ pub fn encryption_request(protocol: i32, public_der: &[u8], verify_token: &[u8])
     w.into_inner()
 }
 
+/// Encryption request of 26.4: the server's key and a salt, no verify token.
+pub fn encryption_request_26_4(salt: i64, public_key: &[u8], authenticate: bool) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.i64(salt);
+    w.string(crate::key_exchange::SERVER_NAME);
+    w.byte_array(public_key);
+    w.bool(authenticate);
+    w.into_inner()
+}
+
+/// The client's key and the signature of the exchange, from a 26.4 encryption response.
+pub fn parse_key_exchange_response(payload: &[u8]) -> Result<(&[u8], &[u8])> {
+    let mut r = Reader::new(payload);
+    let key = r.byte_array()?;
+    let signature = r.bytes(32)?;
+    Ok((key, signature))
+}
+
 /// Login success: profile (properties as name, value, signature; 1.19+), then the fields only
 /// some versions have: strict error handling (1.20.5-1.21.1) and the session id (26.2+).
-pub fn login_finished(protocol: i32, uuid: u128, name: &str, props: &[(&str, &str, Option<&str>)], session_id: u128) -> Vec<u8> {
+pub fn login_finished(protocol: i32, uuid: u128, name: &str, props: &[(&str, &str, Option<&str>)], session_id: u128, options: u8) -> Vec<u8> {
     let mut w = Writer::new();
     w.uuid(uuid);
     w.string(name);
@@ -73,6 +91,9 @@ pub fn login_finished(protocol: i32, uuid: u128, name: &str, props: &[(&str, &st
     }
     if protocol >= 776 {
         w.uuid(session_id);
+    }
+    if protocol >= 778 {
+        w.u8(options); // what the client switches on after acknowledging login
     }
     if (766..768).contains(&protocol) {
         w.bool(true); // strict error handling
@@ -101,19 +122,19 @@ mod tests {
             if strict {
                 expected.bool(true);
             }
-            assert_eq!(login_finished(protocol, 7, "Steve", &props, 5), expected.buf, "protocol {protocol}");
+            assert_eq!(login_finished(protocol, 7, "Steve", &props, 5, 0), expected.buf, "protocol {protocol}");
         }
         // 1.19 to 1.20.1 take the same two packets as 1.20.3.
         for protocol in [759, 760, 761, 762, 763] {
             assert_eq!(encryption_request(protocol, &[1], &[2]), encryption_request(765, &[1], &[2]));
-            assert_eq!(login_finished(protocol, 7, "Steve", &props, 5), login_finished(765, 7, "Steve", &props, 5));
+            assert_eq!(login_finished(protocol, 7, "Steve", &props, 5, 0), login_finished(765, 7, "Steve", &props, 5, 0));
         }
         // 1.18.2 and older: the same encryption request, and a login success without properties.
         for protocol in [757, 758] {
             assert_eq!(encryption_request(protocol, &[1], &[2]), encryption_request(765, &[1], &[2]));
             let mut expected = Writer::new();
             expected.uuid(7).string("Steve");
-            assert_eq!(login_finished(protocol, 7, "Steve", &props, 5), expected.buf, "protocol {protocol}");
+            assert_eq!(login_finished(protocol, 7, "Steve", &props, 5, 0), expected.buf, "protocol {protocol}");
             let mut start = Writer::new();
             start.string("Steve");
             assert_eq!(parse_login_start(protocol, &start.buf).unwrap(), LoginStart { name: "Steve", uuid: None });
@@ -123,7 +144,7 @@ mod tests {
         }
         let mut with_session = Writer::new();
         with_session.uuid(7).string("Steve").varint(0).uuid(5);
-        assert_eq!(login_finished(777, 7, "Steve", &[], 5), with_session.buf);
+        assert_eq!(login_finished(777, 7, "Steve", &[], 5, 0), with_session.buf);
     }
 
     #[test]

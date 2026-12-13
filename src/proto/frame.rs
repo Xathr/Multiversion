@@ -56,6 +56,9 @@ impl Inbound {
     pub fn enable_encryption(&mut self, key: [u8; 16]) {
         self.cipher = Some(Cfb8Stream::new(key));
     }
+    pub fn enable_encryption_with_iv(&mut self, key: [u8; 16], iv: [u8; 16]) {
+        self.cipher = Some(Cfb8Stream::with_iv(key, iv));
+    }
     /// Feeds raw bytes from the socket (decrypting as they arrive).
     pub fn feed(&mut self, data: &[u8]) {
         if self.read > 0 && (self.read == self.buf.len() || self.read >= 1 << 16) {
@@ -221,6 +224,9 @@ impl Outbound {
 
     pub fn enable_encryption(&mut self, key: [u8; 16]) {
         self.cipher = Some(Cfb8Stream::new(key));
+    }
+    pub fn enable_encryption_with_iv(&mut self, key: [u8; 16], iv: [u8; 16]) {
+        self.cipher = Some(Cfb8Stream::with_iv(key, iv));
     }
     /// Encrypts bytes that `frame` appended, right before they go to the socket.
     pub fn seal(&mut self, out: &mut [u8]) {

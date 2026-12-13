@@ -85,11 +85,8 @@ impl Check {
             let mut r = Reader::new(&raw);
             let Ok(id) = r.varint() else { return (out, Some(Verdict::Unclear("an unreadable packet".into()))) };
             match id {
-                ids::LOGIN_C_COMPRESSION => {
-                    let threshold = r.varint().unwrap_or(-1);
-                    self.inbound.compression = threshold;
-                    self.outbound.compression = threshold;
-                }
+                // Switched on only after the login acknowledgement, which this never sends.
+                ids::LOGIN_C_COMPRESSION => {}
                 ids::LOGIN_C_CUSTOM_QUERY => {
                     let message_id = r.varint().unwrap_or(0);
                     let answer = if r.string().is_ok_and(|channel| channel == ids::VELOCITY_CHANNEL) {

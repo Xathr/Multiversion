@@ -2,7 +2,7 @@
 //! Bedrock clients connect to Pumpkin directly (not through this plugin's listener), so the details
 //! come from Pumpkin's join and leave events.
 
-use pumpkin_plugin_api::events::{EventHandler, FromIntoEvent, PlayerJoinEvent, PlayerLeaveEvent};
+use pumpkin_plugin_api::events::{EventHandler, EventRef, PlayerJoinEvent, PlayerLeaveEvent};
 use pumpkin_plugin_api::player::{BedrockDeviceOs, Player};
 use pumpkin_plugin_api::Server;
 
@@ -55,26 +55,26 @@ fn uuid_string(player: &Player) -> String {
 
 pub struct JoinLog;
 impl EventHandler<PlayerJoinEvent> for JoinLog {
-    fn handle(&self, _server: Server, e: <PlayerJoinEvent as FromIntoEvent>::Data) -> <PlayerJoinEvent as FromIntoEvent>::Data {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerJoinEvent>) {
         if !crate::config::get().logging.bedrock {
-            return e;
+            return;
         }
+        let Ok(e) = event.get() else { return };
         if let Some(who) = describe(&e.player) {
             crate::log::info(&format!("{who} {} {}", color::good(&crate::i18n::console("console.joined", &[])), color::dim(&crate::i18n::console("console.bedrock_native", &[]))));
         }
-        e
     }
 }
 
 pub struct LeaveLog;
 impl EventHandler<PlayerLeaveEvent> for LeaveLog {
-    fn handle(&self, _server: Server, e: <PlayerLeaveEvent as FromIntoEvent>::Data) -> <PlayerLeaveEvent as FromIntoEvent>::Data {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
         if !crate::config::get().logging.bedrock {
-            return e;
+            return;
         }
+        let Ok(e) = event.get() else { return };
         if let Some(who) = describe(&e.player) {
             crate::log::info(&format!("{who} {}", color::warn(&crate::i18n::console("console.bedrock_disconnected", &[]))));
         }
-        e
     }
 }
