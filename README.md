@@ -419,7 +419,7 @@ With [perfmon](https://github.com/Xathr/Perfmon) installed, `/perf plugins` show
 ## Build from source
 
 ```bash
-./build.sh          # needs Rust; adds the wasm32-wasip2 target itself (.\build.ps1 on Windows)
+./build.sh          # needs Rust; adds the wasm32-wasip3 target itself (.\build.ps1 on Windows)
 cargo test --release   # native unit tests
 ```
 

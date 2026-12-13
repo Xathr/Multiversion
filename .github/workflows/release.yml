@@ -28,11 +28,11 @@ jobs:
           fetch-depth: 0
 
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add wasm32-wasip2
+        run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add wasm32-wasip3
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: wasm32-wasip2
+          key: wasm32-wasip3
 
       - name: Test
         run: cargo test --release
@@ -43,12 +43,12 @@ jobs:
       # About a tenth smaller, same behaviour: see tools/shrink_wasm.py. The plugin is left as
       # built if anything about the result looks wrong, and the step fails.
       - name: Shrink Multiversion.wasm
-        run: python3 tools/shrink_wasm.py target/wasm32-wasip2/release/Multiversion.wasm --wasm-opt "npx --yes -p binaryen@132.0.0 wasm-opt"
+        run: python3 tools/shrink_wasm.py target/wasm32-wasip3/release/Multiversion.wasm --wasm-opt "npx --yes -p binaryen@132.0.0 wasm-opt"
 
       - uses: actions/upload-artifact@v4
         with:
           name: multiversion
-          path: target/wasm32-wasip2/release/Multiversion.wasm
+          path: target/wasm32-wasip3/release/Multiversion.wasm
           if-no-files-found: error
 
       - name: Publish the release
@@ -56,7 +56,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd target/wasm32-wasip2/release && sha256sum Multiversion.wasm > Multiversion.wasm.sha256 && cd -
+          cd target/wasm32-wasip3/release && sha256sum Multiversion.wasm > Multiversion.wasm.sha256 && cd -
           # Changes since the previous release: one line per commit subject.
           prev=$(git tag --merged HEAD --sort=-v:refname | grep -vxF "$TAG" | head -1 || true)
           {
@@ -74,5 +74,5 @@ jobs:
             echo
             echo "Put \`Multiversion.wasm\` in \`plugins/\` and restart, then copy the settings in \`plugins/data/multiversion/pumpkin-settings.txt\` into \`pumpkin.toml\` and restart again."
           } > release-notes.md
-          gh release create "$TAG" --target "$GITHUB_SHA" target/wasm32-wasip2/release/Multiversion.wasm target/wasm32-wasip2/release/Multiversion.wasm.sha256 \
+          gh release create "$TAG" --target "$GITHUB_SHA" target/wasm32-wasip3/release/Multiversion.wasm target/wasm32-wasip3/release/Multiversion.wasm.sha256 \
             --title "multiversion $TAG" --notes-file release-notes.md

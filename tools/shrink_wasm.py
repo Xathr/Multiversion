@@ -6,7 +6,7 @@ plugin's code and data. wasm-opt works on core modules, not on components, so th
 core module out, optimises it for size, and puts it back; everything else in the file is kept
 byte for byte. The result does the same thing and is about a tenth smaller.
 
-    tools/shrink_wasm.py target/wasm32-wasip2/release/Multiversion.wasm [--wasm-opt "npx wasm-opt"]
+    tools/shrink_wasm.py target/wasm32-wasip3/release/Multiversion.wasm [--wasm-opt "npx wasm-opt"]
 
 The file is replaced only if every check passes; otherwise it is left as it was and the script
 fails. Used by the release workflow; a plain `cargo build` plugin works just as well.
@@ -16,7 +16,7 @@ import argparse, os, shlex, subprocess, sys, tempfile
 COMPONENT_HEADER = bytes.fromhex("0061736d0d000100")
 MODULE_HEADER = bytes.fromhex("0061736d01000000")
 CORE_MODULE = 1  # component section id
-# What the Rust compiler uses for wasm32-wasip2; wasm-opt has to be told.
+# What the Rust compiler uses for wasm32-wasip3; wasm-opt has to be told.
 FEATURES = ["--enable-bulk-memory", "--enable-sign-ext", "--enable-mutable-globals", "--enable-nontrapping-float-to-int", "--enable-multivalue", "--enable-reference-types"]
 
 
