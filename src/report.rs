@@ -10,15 +10,31 @@
 //! the report says the work is off the tick (`"off_tick":true`): it uses CPU, it does not make
 //! ticks longer.
 
-use std::cell::Cell;
+use std::sync::Mutex;
 use std::time::Instant;
 
-thread_local! {
-    /// Microseconds of work since load, runs counted, and the longest run since the last report.
-    static WORK: Cell<(u64, u64, u64)> = const { Cell::new((0, 0, 0)) };
-    /// How many timed runs are in progress, one inside the other; only the outermost is counted.
-    static DEPTH: Cell<u32> = const { Cell::new(0) };
+/// A value every task of the plugin sees (a thread-local would be one per task here).
+struct StaticCell<T>(Mutex<T>);
+
+impl<T: Copy> StaticCell<T> {
+    const fn new(value: T) -> Self {
+        Self(Mutex::new(value))
+    }
+    fn get(&self) -> T {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn set(&self, value: T) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    }
+    fn with<R>(&self, f: impl FnOnce(&Self) -> R) -> R {
+        f(self)
+    }
 }
+
+/// Microseconds of work since load, runs counted, and the longest run since the last report.
+static WORK: StaticCell<(u64, u64, u64)> = StaticCell::new((0, 0, 0));
+/// How many timed runs are in progress, one inside the other; only the outermost is counted.
+static DEPTH: StaticCell<u32> = StaticCell::new(0);
 
 /// Times one run of Multiversion's code, from where it is made to where it goes out of scope. Put one
 /// at the top of everything Pumpkin calls: the tick task, event handlers, commands.
@@ -93,8 +109,12 @@ mod tests {
         assert_eq!(parsed(&hello("multiversion")), serde_json::json!({ "perfmon": 1, "hello": "multiversion" }));
     }
 
+    /// The counters are shared, so the tests that use them take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn runs_are_counted_once_and_the_longest_starts_over() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         WORK.with(|w| w.set((0, 0, 0)));
         add(300);
         add(1200);
@@ -111,6 +131,7 @@ mod tests {
 
     #[test]
     fn a_run_inside_a_run_is_not_counted_twice() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         WORK.with(|w| w.set((0, 0, 0)));
         {
             let _outer = Timing::start();
@@ -118,11 +139,11 @@ mod tests {
                 let _inner = Timing::start();
                 std::thread::sleep(std::time::Duration::from_millis(3));
             }
-            assert_eq!(WORK.with(Cell::get).1, 0, "the inner run alone counts for nothing");
+            assert_eq!(WORK.with(StaticCell::get).1, 0, "the inner run alone counts for nothing");
         }
-        let (total, runs, longest) = WORK.with(Cell::get);
+        let (total, runs, longest) = WORK.with(StaticCell::get);
         assert_eq!(runs, 1);
         assert!(total >= 3000 && longest == total, "{total} {longest}");
-        assert_eq!(DEPTH.with(Cell::get), 0);
+        assert_eq!(DEPTH.with(StaticCell::get), 0);
     }
 }

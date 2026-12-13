@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use super::data_26_3 as d;
-use super::items::{Dir, Items};
+use super::items::Items;
 use super::misc::Misc;
 use crate::proto::buf::{DecodeError, Reader, Result, Writer};
 
@@ -388,6 +388,7 @@ fn painting_anchor(position: &[u8], facing: i32) -> Option<[u8; 24]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::items::Dir;
 
     fn entity_type(name: &str) -> i32 {
         d::NEW_ENTITY_NAMES.iter().position(|n| *n == name).unwrap() as i32

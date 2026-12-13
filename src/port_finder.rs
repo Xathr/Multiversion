@@ -12,7 +12,7 @@ use crate::proto::buf::Writer;
 use crate::proto::version::BACKEND;
 
 #[cfg(target_arch = "wasm32")]
-pub use search::{apply, start, tick, Outcome};
+pub use search::{apply, find, Outcome};
 
 /// The start of the address the plugin's own requests ask for; the port follows it.
 pub const MARKER: &str = "multiversion-port-check-";
@@ -52,39 +52,17 @@ fn request(port: u16) -> Vec<u8> {
 mod search {
     use super::{order, request, FOUND};
     use std::sync::atomic::Ordering;
-    use std::sync::Mutex;
-    use wasip2::io::streams::{InputStream, OutputStream};
-    use wasip2::sockets::instance_network::instance_network;
-    use wasip2::sockets::network::{ErrorCode, IpAddressFamily, IpSocketAddress, Ipv4SocketAddress, Network};
-    use wasip2::sockets::tcp::TcpSocket;
-    use wasip2::sockets::tcp_create_socket::create_tcp_socket;
+    use wasip3::sockets::types::{IpAddressFamily, IpSocketAddress, Ipv4SocketAddress, TcpSocket};
+    use wasip3::wit_bindgen::spawn_local;
 
-    /// Connections started per server tick.
-    const PER_TICK: usize = 512;
-    /// How long a connection is kept open for Pumpkin to read the request, in server ticks.
-    const KEEP_TICKS: u32 = 40;
-    /// Ticks to wait for an answer once every port has been asked.
-    const LAST_WAIT_TICKS: u32 = 60;
-
-    /// Fields are dropped in order: the streams must go before the socket they belong to.
-    struct Probe {
-        /// Set once connected; kept so the connection stays open while Pumpkin reads it.
-        streams: Option<(InputStream, OutputStream)>,
-        socket: TcpSocket,
-        port: u16,
-        /// Whether the request went out.
-        sent: bool,
-        age: u32,
-    }
-
-    /// One search, a few hundred ports per server tick.
-    struct Search {
-        network: Network,
-        ports: Vec<u16>,
-        next: usize,
-        probes: Vec<Probe>,
-        waited: u32,
-    }
+    /// Connections started at once.
+    const PER_BATCH: usize = 512;
+    /// How long a connection is kept open for Pumpkin to read the request.
+    const KEEP_MS: u64 = 2_000;
+    /// How long to wait for an answer once every port has been asked.
+    const LAST_WAIT_MS: u64 = 3_000;
+    /// Pause between batches.
+    const BATCH_GAP_MS: u64 = 50;
 
     /// What a search ended with.
     pub enum Outcome {
@@ -94,71 +72,49 @@ mod search {
         NotFound,
     }
 
-    static SEARCH: Mutex<Option<Search>> = Mutex::new(None);
-
-    /// Starts looking for Pumpkin's port, leaving out `skip`. Does nothing if a search is running.
-    pub fn start(skip: &[u16]) {
-        let mut search = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
-        if search.is_none() {
-            FOUND.store(0, Ordering::Relaxed);
-            *search = Some(Search { network: instance_network(), ports: order(skip), next: 0, probes: Vec::new(), waited: 0 });
-        }
+    fn address(port: u16) -> IpSocketAddress {
+        IpSocketAddress::Ipv4(Ipv4SocketAddress { port, address: (127, 0, 0, 1) })
     }
 
-    /// Moves the search along; called once per server tick. `Some` once it is over.
-    pub fn tick() -> Option<Outcome> {
-        let mut guard = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
-        let search = guard.as_mut()?;
-        let found = FOUND.load(Ordering::Relaxed) as u16;
-        if found != 0 {
-            *guard = None;
-            return Some(Outcome::Found(found));
+    /// Opens a connection to `port`, sends the server-list request and keeps the connection open
+    /// for a moment so Pumpkin reads it.
+    async fn probe(port: u16) {
+        let Ok(socket) = TcpSocket::create(IpAddressFamily::Ipv4) else { return };
+        // nothing on that port
+        if socket.connect(address(port)).await.is_err() {
+            return;
         }
-        // connections started earlier: send the request once connected, close them when old
-        search.probes.retain_mut(|probe| {
-            probe.age += 1;
-            if probe.streams.is_none() {
-                match probe.socket.finish_connect() {
-                    Ok(streams) => probe.streams = Some(streams),
-                    Err(ErrorCode::WouldBlock) => {}
-                    // nothing on that port
-                    Err(_) => return false,
-                }
+        let (mut tx, rx) = wasip3::wit_stream::new::<u8>();
+        let sent = socket.send(rx);
+        let left = tx.write_all(request(port)).await;
+        if left.is_empty() {
+            wasip3::clocks::monotonic_clock::wait_for(KEEP_MS * 1_000_000).await;
+        }
+        drop(tx);
+        drop(sent);
+    }
+
+    /// Looks for Pumpkin's port, leaving out `skip`: a few hundred local ports at a time, until
+    /// one of the requests is reported by Pumpkin's server-list event.
+    pub async fn find(skip: &[u16]) -> Outcome {
+        FOUND.store(0, Ordering::Relaxed);
+        let ports = order(skip);
+        let mut probes = Vec::new();
+        for batch in ports.chunks(PER_BATCH) {
+            for &port in batch {
+                probes.push(spawn_local(probe(port)));
             }
-            // the request is sent whole once the connection can take it (it nearly always can)
-            if let Some((_, output)) = &probe.streams
-                && !probe.sent
-            {
-                let bytes = request(probe.port);
-                match output.check_write() {
-                    Ok(room) if room >= bytes.len() as u64 => {
-                        probe.sent = output.write(&bytes).is_ok();
-                        let _ = output.flush();
-                    }
-                    Ok(_) => {}
-                    Err(_) => return false,
-                }
-            }
-            probe.age < KEEP_TICKS
-        });
-        // new ones
-        let end = (search.next + PER_TICK).min(search.ports.len());
-        for &port in &search.ports[search.next..end] {
-            let Ok(socket) = create_tcp_socket(IpAddressFamily::Ipv4) else { continue };
-            let addr = IpSocketAddress::Ipv4(Ipv4SocketAddress { port, address: (127, 0, 0, 1) });
-            if socket.start_connect(&search.network, addr).is_ok() {
-                search.probes.push(Probe { port, socket, streams: None, sent: false, age: 0 });
+            wasip3::clocks::monotonic_clock::wait_for(BATCH_GAP_MS * 1_000_000).await;
+            let found = FOUND.load(Ordering::Relaxed) as u16;
+            if found != 0 {
+                return Outcome::Found(found);
             }
         }
-        search.next = end;
-        if search.next == search.ports.len() {
-            search.waited += 1;
-            if search.waited > LAST_WAIT_TICKS {
-                *guard = None;
-                return Some(Outcome::NotFound);
-            }
+        wasip3::clocks::monotonic_clock::wait_for(LAST_WAIT_MS * 1_000_000).await;
+        match FOUND.load(Ordering::Relaxed) as u16 {
+            0 => Outcome::NotFound,
+            found => Outcome::Found(found),
         }
-        None
     }
 
     /// The config to give setup steps for, once a search is over: when Pumpkin was found on
@@ -179,18 +135,7 @@ mod search {
 
     /// Whether nothing on this machine holds local `port` (a bind to it succeeds).
     fn port_is_free(port: u16) -> bool {
-        let Ok(socket) = create_tcp_socket(IpAddressFamily::Ipv4) else { return false };
-        let addr = IpSocketAddress::Ipv4(Ipv4SocketAddress { port, address: (127, 0, 0, 1) });
-        if socket.start_bind(&instance_network(), addr).is_err() {
-            return false;
-        }
-        loop {
-            match socket.finish_bind() {
-                Ok(()) => return true,
-                Err(ErrorCode::WouldBlock) => socket.subscribe().block(),
-                Err(_) => return false,
-            }
-        }
+        TcpSocket::create(IpAddressFamily::Ipv4).is_ok_and(|socket| socket.bind(address(port)).is_ok())
     }
 }
 

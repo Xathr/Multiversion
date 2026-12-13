@@ -1,9 +1,8 @@
-//! The update check and download as a sequence of HTTP requests that can be driven one step at a
-//! time: by the proxy's reactor while players are online, or by blocking at startup.
+//! The update check and download: a few HTTP requests, one after another.
 
 use std::sync::Mutex;
 
-use crate::http::{self, Pending, Progress, Reply};
+use crate::http;
 use crate::update::{self, Status};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -44,29 +43,9 @@ pub fn take_request() -> Option<Job> {
     REQUESTED.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
-enum Step {
-    /// Asking the Market for the latest version.
-    Check,
-    /// Fetching the Market's signing key, to check the download of `latest`.
-    Key { latest: String },
-    /// Downloading the signed plugin file.
-    File { latest: String, key: [u8; 32] },
-}
-
-/// A job in progress: one request at a time.
-pub struct Flow {
-    job: Job,
-    step: Step,
-    pending: Pending,
-    redirects: usize,
-}
-
-pub enum FlowProgress {
-    /// Still going: wait on `pollable()` and call `advance` again.
-    Pending(Flow),
-    /// Finished; the status is updated and these lines are for the console.
-    Done(Vec<String>),
-}
+/// The Market refuses plugin files over 5 MB; leave room for that to grow.
+const MAX_PLUGIN_BYTES: usize = 32 * 1024 * 1024;
+const MAX_REDIRECTS: usize = 5;
 
 fn file_path() -> (String, String) {
     let dir = format!("{}/update", FOLDER.lock().unwrap_or_else(|e| e.into_inner()));
@@ -74,71 +53,61 @@ fn file_path() -> (String, String) {
     (dir, path)
 }
 
-fn finish(status: Status) -> FlowProgress {
+fn finish(status: Status) -> Vec<String> {
     set_status(status.clone());
-    FlowProgress::Done(lines(&status))
+    lines(&status)
 }
 
 /// A failed download leaves the "newer version is out" status as it was.
-fn download_failed(latest: String, why: &str) -> FlowProgress {
+fn download_failed(latest: String, why: &str) -> Vec<String> {
     set_status(Status::Available { latest, downloaded: None });
     let mut out = vec![crate::color::bad(&crate::i18n::console("update.console.download_failed", &[("error", why)]))];
     out.extend(lines(&status()));
-    FlowProgress::Done(out)
+    out
 }
 
-impl Flow {
-    /// Starts `job`. A download uses the version found by the last check.
-    pub fn start(job: Job) -> FlowProgress {
-        let (step, url, max) = match job {
-            Job::Check => (Step::Check, update::check_url(VERSION), 64 * 1024),
-            Job::Download => match status() {
-                Status::Available { latest, .. } => (Step::Key { latest }, update::PUBLIC_KEY_URL.to_string(), 4096),
-                other => return FlowProgress::Done([vec![crate::i18n::console("update.console.nothing", &[])], lines(&other)].concat()),
-            },
-        };
-        Self::request(job, step, &url, max, 0)
-    }
+const USER_AGENT: &str = concat!("multiversion/", env!("CARGO_PKG_VERSION"), " (Pumpkin plugin)");
 
-    fn request(job: Job, step: Step, url: &str, max: usize, redirects: usize) -> FlowProgress {
-        match http::start(url, max) {
-            Ok(pending) => FlowProgress::Pending(Flow { job, step, pending, redirects }),
-            Err(e) => Self::failed(step, e),
+/// `GET url`, following redirects; the body may be at most `max_bytes` long.
+async fn fetch(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let mut url = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        let parsed = update::parse_url(&url)?;
+        let reply = http::get(http::Get {
+            https: parsed.https,
+            authority: &parsed.authority,
+            path: &parsed.path,
+            headers: &[("user-agent", USER_AGENT), ("accept", "application/json, application/wasm, */*")],
+            max_bytes,
+            connect_timeout_ns: 4_000_000_000,
+            response_timeout_ns: 8_000_000_000,
+        })
+        .await?;
+        if matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
+            let Some(location) = reply.location else { return Err(format!("HTTP {} without a Location header", reply.status)) };
+            url = update::redirect_target(&parsed, &location)?;
+            continue;
         }
-    }
-
-    fn failed(step: Step, why: String) -> FlowProgress {
-        match step {
-            Step::Check => finish(Status::Failed(why)),
-            Step::Key { latest } | Step::File { latest, .. } => download_failed(latest, &why),
+        if reply.status != 200 {
+            // The Market explains errors in a short line of text, such as "Plugin not found on Pumpkin Market".
+            let why = std::str::from_utf8(&reply.body).ok().map(str::trim).filter(|t| !t.is_empty() && t.len() < 200 && !t.contains('<'));
+            return Err(match why {
+                Some(why) => format!("HTTP {} from {}: {why}", reply.status, parsed.authority),
+                None => format!("HTTP {} from {}", reply.status, parsed.authority),
+            });
         }
+        return Ok(reply.body);
     }
+    Err("too many redirects".into())
+}
 
-    pub fn pollable(&self) -> wasip2::io::poll::Pollable {
-        self.pending.pollable()
-    }
-
-    /// Takes the job as far as it can go without waiting.
-    pub fn advance(self) -> FlowProgress {
-        let Flow { job, step, pending, redirects } = self;
-        let body = match http::advance(pending) {
-            Progress::Pending(pending) => return FlowProgress::Pending(Flow { job, step, pending, redirects }),
-            Progress::Done(Ok(Reply::Body(body))) => body,
-            Progress::Done(Ok(Reply::Redirect(to))) => {
-                if redirects >= http::MAX_REDIRECTS {
-                    return Self::failed(step, "too many redirects".into());
-                }
-                let max = match step {
-                    Step::Check => 64 * 1024,
-                    Step::Key { .. } => 4096,
-                    Step::File { .. } => MAX_PLUGIN_BYTES,
-                };
-                return Self::request(job, step, &to, max, redirects + 1);
-            }
-            Progress::Done(Err(e)) => return Self::failed(step, e),
-        };
-        match step {
-            Step::Check => match update::parse_check(&body) {
+/// Runs `job` to the end and returns the lines for the console. A download uses the version
+/// found by the last check.
+pub async fn run(job: Job) -> Vec<String> {
+    match job {
+        Job::Check => match fetch(&update::check_url(VERSION), 64 * 1024).await {
+            Err(e) => finish(Status::Failed(e)),
+            Ok(body) => match update::parse_check(&body) {
                 Ok(latest) if update::is_newer(&latest, VERSION) => {
                     // Keep "already downloaded" if this version was fetched before.
                     let downloaded = match status() {
@@ -150,44 +119,31 @@ impl Flow {
                 Ok(latest) => finish(Status::Current { latest }),
                 Err(e) => finish(Status::Failed(e)),
             },
-            Step::Key { latest } => {
-                let key = match update::parse_public_key(&body) {
-                    Ok(key) => key,
-                    Err(e) => return download_failed(latest, &e),
-                };
-                let (_, path) = file_path();
-                if std::fs::read(&path).is_ok_and(|have| update::verify_download(&have, &key, &latest).is_ok()) {
-                    return finish(Status::Available { latest, downloaded: Some(UPDATE_FILE.into()) }); // already there
-                }
-                Self::request(job, Step::File { latest, key }, update::DOWNLOAD_URL, MAX_PLUGIN_BYTES, 0)
+        },
+        Job::Download => {
+            let latest = match status() {
+                Status::Available { latest, .. } => latest,
+                other => return [vec![crate::i18n::console("update.console.nothing", &[])], lines(&other)].concat(),
+            };
+            let key = match fetch(update::PUBLIC_KEY_URL, 4096).await.and_then(|body| update::parse_public_key(&body)) {
+                Ok(key) => key,
+                Err(e) => return download_failed(latest, &e),
+            };
+            let (dir, path) = file_path();
+            if std::fs::read(&path).is_ok_and(|have| update::verify_download(&have, &key, &latest).is_ok()) {
+                return finish(Status::Available { latest, downloaded: Some(UPDATE_FILE.into()) }); // already there
             }
-            Step::File { latest, key } => {
-                if let Err(e) = update::verify_download(&body, &key, &latest) {
-                    return download_failed(latest, &format!("{e}; nothing was saved"));
-                }
-                let (dir, path) = file_path();
-                if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, body)) {
-                    return download_failed(latest, &format!("{UPDATE_FILE}: {e}"));
-                }
-                finish(Status::Available { latest, downloaded: Some(UPDATE_FILE.into()) })
+            let body = match fetch(update::DOWNLOAD_URL, MAX_PLUGIN_BYTES).await {
+                Ok(body) => body,
+                Err(e) => return download_failed(latest, &e),
+            };
+            if let Err(e) = update::verify_download(&body, &key, &latest) {
+                return download_failed(latest, &format!("{e}; nothing was saved"));
             }
-        }
-    }
-}
-
-/// The Market refuses plugin files over 5 MB; leave room for that to grow.
-const MAX_PLUGIN_BYTES: usize = 32 * 1024 * 1024;
-
-/// Runs `job` to the end, blocking. Only for startup, before the proxy carries players.
-pub fn run_blocking(job: Job) -> Vec<String> {
-    let mut progress = Flow::start(job);
-    loop {
-        match progress {
-            FlowProgress::Done(lines) => return lines,
-            FlowProgress::Pending(flow) => {
-                flow.pollable().block();
-                progress = flow.advance();
+            if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, body)) {
+                return download_failed(latest, &format!("{UPDATE_FILE}: {e}"));
             }
+            finish(Status::Available { latest, downloaded: Some(UPDATE_FILE.into()) })
         }
     }
 }

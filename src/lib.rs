@@ -195,20 +195,20 @@ mod plugin {
         config: Mutex<Option<crate::config::Config>>,
     }
 
-    /// Ticks until Multiversion next introduces itself to perfmon; `u32::MAX` once perfmon
+    /// Seconds until Multiversion next introduces itself to perfmon; `u32::MAX` once perfmon
     /// has answered.
-    static INTRODUCE_IN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(40);
+    static INTRODUCE_IN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
     /// Tells perfmon (if it is installed) that Multiversion answers its report, so it is watched
-    /// without the admin listing it. Tried again every minute until perfmon answers: it may
-    /// load later.
+    /// without the admin listing it. Called every second; tried again every minute until perfmon
+    /// answers: it may load later.
     async fn introduce() {
         use std::sync::atomic::Ordering::Relaxed;
         match INTRODUCE_IN.load(Relaxed) {
             u32::MAX => {}
             0 => {
                 let heard = matches!(pumpkin_plugin_api::ipc::send_ipc_message("perfmon".to_string(), crate::report::hello("multiversion")).await, Ok(Ok(_)));
-                INTRODUCE_IN.store(if heard { u32::MAX } else { 1200 }, Relaxed);
+                INTRODUCE_IN.store(if heard { u32::MAX } else { 60 }, Relaxed);
             }
             left => INTRODUCE_IN.store(left - 1, Relaxed),
         }
@@ -311,9 +311,9 @@ mod plugin {
             // Ask the Market for a newer version now, before the proxy carries any players.
             updater::set_data_folder(&folder);
             if config.updates.check {
-                let mut lines = updater::run_blocking(Job::Check);
+                let mut lines = updater::run(Job::Check).await;
                 if config.updates.download && matches!(updater::status(), Status::Available { downloaded: None, .. }) {
-                    lines = updater::run_blocking(Job::Download);
+                    lines = updater::run(Job::Download).await;
                 }
                 for line in lines {
                     crate::log::info(&line);
@@ -333,11 +333,12 @@ mod plugin {
             );
             context.register_command(command.execute(UpdateCommand(None)), "update".to_string()).await;
             context.register_event_handler::<PlayerJoinEvent, _>(UpdateNotice, EventPriority::Lowest, false);
-            // Bind now; then run the proxy loop in short slices, one per server tick, so Pumpkin
-            // can still call our other hooks (and unload us on shutdown) in between.
+            // Bind now; the proxy then runs in a task of its own, for as long as the plugin is loaded.
             if crate::proxy::start(config.clone()).map_err(|e| format!("multiversion: {e}"))? {
-                pumpkin_plugin_api::scheduler::schedule_repeating_task(1, 1, |_server| async {
-                    crate::proxy::tick();
+                pumpkin_plugin_api::scheduler::schedule_delayed_task(1, |_server| async {
+                    crate::proxy::run().await;
+                });
+                pumpkin_plugin_api::scheduler::schedule_repeating_task(40, 20, |_server| async {
                     introduce().await;
                 });
             } else {
@@ -345,19 +346,14 @@ mod plugin {
                 // loaded and say what to do, rather than fail with an error; first find which
                 // port Pumpkin is on, so the steps name the one players use.
                 let backend = crate::config::port_of(&config.backend.address).unwrap_or(0);
-                crate::port_finder::start(&[backend]);
                 let config = config.clone();
-                pumpkin_plugin_api::scheduler::schedule_repeating_task(1, 1, move |_server| {
-                    let config = config.clone();
-                    async move {
-                    if let Some(outcome) = crate::port_finder::tick() {
-                        let config = crate::port_finder::apply(outcome, &config);
-                        for line in crate::config::setup_message(&config, &crate::config::ALL_NEEDS) {
-                            crate::log::warn(&line);
-                        }
-                        crate::log::warn(&crate::i18n::console("console.setup_idle", &[]));
+                pumpkin_plugin_api::scheduler::schedule_delayed_task(1, move |_server| async move {
+                    let outcome = crate::port_finder::find(&[backend]).await;
+                    let config = crate::port_finder::apply(outcome, &config);
+                    for line in crate::config::setup_message(&config, &crate::config::ALL_NEEDS) {
+                        crate::log::warn(&line);
                     }
-                    }
+                    crate::log::warn(&crate::i18n::console("console.setup_idle", &[]));
                 });
             }
             // A server-list request the plugin sent to find Pumpkin's port comes back here.
