@@ -51,18 +51,23 @@ fn request(port: u16) -> Vec<u8> {
 #[cfg(target_arch = "wasm32")]
 mod search {
     use super::{order, request, FOUND};
+    use std::cell::Cell;
+    use std::rc::Rc;
     use std::sync::atomic::Ordering;
     use wasip3::sockets::types::{IpAddressFamily, IpSocketAddress, Ipv4SocketAddress, TcpSocket};
     use wasip3::wit_bindgen::spawn_local;
 
-    /// Connections started at once.
-    const PER_BATCH: usize = 512;
+    /// Connections open at once. A closed port refuses at once on some systems and only after a
+    /// while on others (Windows), so without a limit thousands could be waiting together.
+    const IN_FLIGHT: usize = 128;
+    /// How long a connection may take to open before the port is given up on.
+    const CONNECT_MS: u64 = 1_000;
     /// How long a connection is kept open for Pumpkin to read the request.
     const KEEP_MS: u64 = 2_000;
     /// How long to wait for an answer once every port has been asked.
     const LAST_WAIT_MS: u64 = 3_000;
-    /// Pause between batches.
-    const BATCH_GAP_MS: u64 = 50;
+    /// The search ends after this long, found or not.
+    const GIVE_UP_MS: u64 = 5 * 60 * 1_000;
 
     /// What a search ended with.
     pub enum Outcome {
@@ -76,12 +81,33 @@ mod search {
         IpSocketAddress::Ipv4(Ipv4SocketAddress { port, address: (127, 0, 0, 1) })
     }
 
+    /// Runs `future` for at most `ms`; `None` if it was not done by then.
+    async fn within<T>(ms: u64, future: impl std::future::Future<Output = T>) -> Option<T> {
+        let mut future = std::pin::pin!(future);
+        let mut timer = std::pin::pin!(wasip3::clocks::monotonic_clock::wait_for(ms * 1_000_000));
+        std::future::poll_fn(|cx| {
+            if let std::task::Poll::Ready(value) = future.as_mut().poll(cx) {
+                return std::task::Poll::Ready(Some(value));
+            }
+            if timer.as_mut().poll(cx).is_ready() {
+                return std::task::Poll::Ready(None);
+            }
+            std::task::Poll::Pending
+        })
+        .await
+    }
+
     /// Opens a connection to `port`, sends the server-list request and keeps the connection open
     /// for a moment so Pumpkin reads it.
-    async fn probe(port: u16) {
+    async fn probe(port: u16, in_flight: Rc<Cell<usize>>) {
+        probe_inner(port).await;
+        in_flight.set(in_flight.get() - 1);
+    }
+
+    async fn probe_inner(port: u16) {
         let Ok(socket) = TcpSocket::create(IpAddressFamily::Ipv4) else { return };
-        // nothing on that port
-        if socket.connect(address(port)).await.is_err() {
+        // nothing on that port (or nothing that answers soon)
+        if !matches!(within(CONNECT_MS, socket.connect(address(port))).await, Some(Ok(()))) {
             return;
         }
         let (mut tx, rx) = wasip3::wit_stream::new::<u8>();
@@ -94,23 +120,28 @@ mod search {
         drop(sent);
     }
 
-    /// Looks for Pumpkin's port, leaving out `skip`: a few hundred local ports at a time, until
-    /// one of the requests is reported by Pumpkin's server-list event.
+    /// Looks for Pumpkin's port, leaving out `skip`: a bounded number of local ports at a time,
+    /// until one of the requests is reported by Pumpkin's server-list event.
     pub async fn find(skip: &[u16]) -> Outcome {
         FOUND.store(0, Ordering::Relaxed);
         let ports = order(skip);
-        let mut probes = Vec::new();
-        for batch in ports.chunks(PER_BATCH) {
-            for &port in batch {
-                probes.push(spawn_local(probe(port)));
+        let in_flight = Rc::new(Cell::new(0usize));
+        let started = crate::platform::now_millis();
+        let mut next = 0;
+        while next < ports.len() {
+            if FOUND.load(Ordering::Relaxed) != 0 || crate::platform::now_millis().saturating_sub(started) > GIVE_UP_MS {
+                break;
             }
-            wasip3::clocks::monotonic_clock::wait_for(BATCH_GAP_MS * 1_000_000).await;
-            let found = FOUND.load(Ordering::Relaxed) as u16;
-            if found != 0 {
-                return Outcome::Found(found);
+            while in_flight.get() < IN_FLIGHT && next < ports.len() {
+                in_flight.set(in_flight.get() + 1);
+                drop(spawn_local(probe(ports[next], in_flight.clone())));
+                next += 1;
             }
+            wasip3::clocks::monotonic_clock::wait_for(10 * 1_000_000).await;
         }
-        wasip3::clocks::monotonic_clock::wait_for(LAST_WAIT_MS * 1_000_000).await;
+        if FOUND.load(Ordering::Relaxed) == 0 {
+            wasip3::clocks::monotonic_clock::wait_for(LAST_WAIT_MS * 1_000_000).await;
+        }
         match FOUND.load(Ordering::Relaxed) as u16 {
             0 => Outcome::NotFound,
             found => Outcome::Found(found),
