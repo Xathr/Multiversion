@@ -345,16 +345,23 @@ mod plugin {
                 // The public port is taken, which on a first start means Pumpkin has it. Stay
                 // loaded and say what to do, rather than fail with an error; first find which
                 // port Pumpkin is on, so the steps name the one players use.
-                let backend = crate::config::port_of(&config.backend.address).unwrap_or(0);
-                let config = config.clone();
-                pumpkin_plugin_api::scheduler::schedule_delayed_task(1, move |_server| async move {
-                    let outcome = crate::port_finder::find(&[backend]).await;
-                    let config = crate::port_finder::apply(outcome, &config);
+                if crate::port_finder::ENABLED {
+                    let backend = crate::config::port_of(&config.backend.address).unwrap_or(0);
+                    let config = config.clone();
+                    pumpkin_plugin_api::scheduler::schedule_delayed_task(1, move |_server| async move {
+                        let outcome = crate::port_finder::find(&[backend]).await;
+                        let config = crate::port_finder::apply(outcome, &config);
+                        for line in crate::config::setup_message(&config, &crate::config::ALL_NEEDS) {
+                            crate::log::warn(&line);
+                        }
+                        crate::log::warn(&crate::i18n::console("console.setup_idle", &[]));
+                    });
+                } else {
                     for line in crate::config::setup_message(&config, &crate::config::ALL_NEEDS) {
                         crate::log::warn(&line);
                     }
                     crate::log::warn(&crate::i18n::console("console.setup_idle", &[]));
-                });
+                }
             }
             // A server-list request the plugin sent to find Pumpkin's port comes back here.
             context.register_event_handler::<pumpkin_plugin_api::events::ServerListPingEvent, _>(PortCheck, EventPriority::Lowest, false);

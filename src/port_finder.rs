@@ -14,6 +14,10 @@ use crate::proto::version::BACKEND;
 #[cfg(target_arch = "wasm32")]
 pub use search::{apply, find, Outcome};
 
+/// Whether the plugin looks for Pumpkin's port at all. Off for now: setup steps assume Pumpkin is
+/// on 25565 and the plugin takes it over from there.
+pub const ENABLED: bool = false;
+
 /// The start of the address the plugin's own requests ask for; the port follows it.
 pub const MARKER: &str = "multiversion-port-check-";
 

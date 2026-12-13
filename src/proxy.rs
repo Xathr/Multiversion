@@ -124,12 +124,16 @@ impl ProxyHandler {
             // Pumpkin is not on the backend address yet: find the port it is on first, so the
             // steps name the one players use (see `tick`).
             Verdict::Needs(needs) if needs.contains(&crate::config::Need::Address) => {
-                let skip: Vec<u16> = [&self.config.listen.address, &self.config.backend.address].iter().filter_map(|a| crate::config::port_of(a)).collect();
-                self.port_search = Some(reactor.spawn_external(async move { crate::port_finder::find(&skip).await }));
                 // With Pumpkin out of reach its other settings cannot be checked; on a first
                 // setup they all still need changing, so all are listed, for one restart.
                 let _ = needs;
-                self.setup_waiting = Some(crate::config::ALL_NEEDS.to_vec());
+                if crate::port_finder::ENABLED {
+                    let skip: Vec<u16> = [&self.config.listen.address, &self.config.backend.address].iter().filter_map(|a| crate::config::port_of(a)).collect();
+                    self.port_search = Some(reactor.spawn_external(async move { crate::port_finder::find(&skip).await }));
+                    self.setup_waiting = Some(crate::config::ALL_NEEDS.to_vec());
+                } else {
+                    print_setup_steps(&self.config, &crate::config::ALL_NEEDS);
+                }
             }
             Verdict::Needs(needs) => print_setup_steps(&self.config, &needs),
             Verdict::Unclear(why) => log::info(&crate::color::dim(&crate::i18n::console("console.setup_unclear", &[("reason", &why)]))),
