@@ -3,7 +3,7 @@
 <img src="market/logo.png" width="96" align="right" alt="Multiversion logo">
 
 `Multiversion.wasm` is a Pumpkin plugin. Once installed, players on other Minecraft Java versions
-can join your 26.3 server: the plugin speaks their protocol version and translates every packet to
+can join your 26.4 server: the plugin speaks their protocol version and translates every packet to
 and from Pumpkin's. It needs no Java, no separate proxy process and no extra port to open. Everything
 runs inside the server, as a WebAssembly plugin, configured by one `config.toml`.
 
@@ -13,7 +13,8 @@ runs inside the server, as a WebAssembly plugin, configured by one `config.toml`
 
 | Client version | Status |
 |---|---|
-| 26.3 (protocol 777) | native, passed through untouched |
+| 26.4 (protocol 778) | native, passed through untouched |
+| 26.3 (protocol 777) | translated |
 | 26.2 (protocol 776) | translated |
 | 26.1 (protocol 775) | translated |
 | 1.21.11 (protocol 774) | translated |
@@ -65,7 +66,7 @@ ViaVersion works on Paper; they are not in a released plugin API yet. When they 
 use them and Pumpkin can stay on its own port.)
 
 ```
-player (26.2) ──► plugin listener :25565 ──► translator chain ──► Pumpkin 127.0.0.1:25566 (26.3)
+player (26.2) ──► plugin listener :25565 ──► translator chain ──► Pumpkin 127.0.0.1:25566 (26.4)
                    │ handshake / status / login in the client's version
                    │ Mojang session check (online mode)
                    └ real UUID, skin and IP handed to Pumpkin via Velocity forwarding (HMAC-signed)
@@ -79,17 +80,17 @@ player (26.2) ──► plugin listener :25565 ──► translator chain ──
    the tick thread.
 2. **Login.** The plugin does the whole login with the client in the client's own version:
    encryption request, session check with Mojang (through WASI HTTP), compression. It then logs
-   into Pumpkin as a 26.3 client and answers Pumpkin's `velocity:player_info` request with the
+   into Pumpkin as a 26.4 client and answers Pumpkin's `velocity:player_info` request with the
    verified profile, signed with the shared secret. Pumpkin's built-in Velocity forwarding verifies
    it, so players keep their real UUID, skin and IP and nobody can forge an identity.
 3. **Translation.** Configuration and play packets go through a chain of per-version translators
-   (26.3→26.2→26.1→…→1.21→1.20.5→1.20.3→1.20.2→1.20→1.19.4→1.19.3→1.19.1→1.19→1.18.2→1.18→1.17.1→1.17→1.16.4→1.16.3→1.16.2→1.16.1→1.16), each converting one version step. Registry id tables (blocks, items,
+   (26.4→26.3→26.2→26.1→…→1.21→1.20.5→1.20.3→1.20.2→1.20→1.19.4→1.19.3→1.19.1→1.19→1.18.2→1.18→1.17.1→1.17→1.16.4→1.16.3→1.16.2→1.16.1→1.16), each converting one version step. Registry id tables (blocks, items,
    entities, sounds, particles, data components, argument types) are generated from per-version
    registry mapping data; structural changes follow the vanilla protocol differences between steps.
 
 ## Install
 
-Requirements: a Pumpkin 26.3 server (Pumpkin 0.2.2, commit `eda6944`, plugin API v0.1). Nothing else: no Java, no proxy, no extra process.
+Requirements: a Pumpkin 26.4 server (Pumpkin 0.3.0, commit `6f6321a`). Nothing else: no Java, no proxy, no extra process.
 
 1. Copy `Multiversion.wasm` into your server's `plugins/` folder. The [Pumpkin Market](https://market.pumpkinmc.org/plugin/s7e5Nz2f) signs its copy, so Pumpkin loads it as verified; an unsigned build is on the [latest GitHub release](https://github.com/Xathr/Multiversion/releases/latest), or build it with `build.sh`.
 2. Start the server and answer `y` when Pumpkin asks to approve the plugin's permissions. The
@@ -228,14 +229,14 @@ session_server = "https://sessionserver.mojang.com"
 prevent_proxy_connections = false  # pass the client IP to Mojang
 
 [status]
-version_name = ""                  # server-list text; empty = the allowed range, e.g. "1.16-26.3"
+version_name = ""                  # server-list text; empty = the allowed range, e.g. "1.16-26.4"
 
 [versions]
 allow = ["*"]                      # default: every version the plugin can translate
 deny = []                          # refused even if allowed above
-# Entries: a version "1.21.4", a family "1.21.*", or a range "1.21.5-26.3" (either end optional).
+# Entries: a version "1.21.4", a family "1.21.*", or a range "1.21.5-26.4" (either end optional).
 # Patch releases that share a protocol count as one: 1.19.2 = 1.19.1, 1.20.1 = 1.20, 1.20.4 = 1.20.3, 1.20.6 = 1.20.5,
-# 1.21.1 = 1.21, 1.21.3 = 1.21.2, 1.21.8 = 1.21.7, 1.21.10 = 1.21.9. Example: allow = ["1.21.*", "26.3"], deny = ["1.21"].
+# 1.21.1 = 1.21, 1.21.3 = 1.21.2, 1.21.8 = 1.21.7, 1.21.10 = 1.21.9. Example: allow = ["1.21.*", "26.4"], deny = ["1.21"].
 
 [limits]
 compression_threshold = 256        # packets to players above this size are compressed; -1 = off
@@ -346,7 +347,7 @@ A `{placeholder}` is replaced when the message is shown. Each message has its ow
 
 | Placeholder | Stands for |
 |---|---|
-| `{versions}` | the game versions that may join, like `1.16-26.3` |
+| `{versions}` | the game versions that may join, like `1.16-26.4` |
 | `{server_version}` | the game version of the server itself |
 | `{plugin_version}` | the version of this plugin |
 

@@ -1,6 +1,6 @@
-# Multiversion — every player from 1.16 to 26.3 on one Pumpkin server
+# Multiversion — every player from 1.16 to 26.4 on one Pumpkin server
 
-**Multiversion** lets players on **Minecraft Java 1.16 through 26.3** join your Pumpkin server. Your friends no longer have to update, downgrade or install anything. It runs entirely inside the server as a WebAssembly plugin: **no proxy, no Java, no second process, no extra port.**
+**Multiversion** lets players on **Minecraft Java 1.16 through 26.4** join your Pumpkin server. Your friends no longer have to update, downgrade or install anything. It runs entirely inside the server as a WebAssembly plugin: **no proxy, no Java, no second process, no extra port.**
 
 > **Note:** this plugin is an independent project. It has nothing to do with [Pumpkin-MC/pumpkin-java-multiversion](https://github.com/Pumpkin-MC/pumpkin-java-multiversion) and shares no code with it.
 
@@ -10,7 +10,8 @@
 
 | Client | Status |
 |---|---|
-| 26.3 | native |
+| 26.4 | native |
+| 26.3 | translated |
 | 26.2, 26.1 | translated |
 | 1.21.11, 1.21.9–1.21.10, 1.21.7–1.21.8 | translated |
 | 1.21.6, 1.21.5, 1.21.4 | translated |
@@ -28,7 +29,7 @@
 
 - 🔁 **Full protocol translation**: chunks, blocks, items with all their data, entities, inventories, recipes, chat, sounds, particles and commands are converted packet by packet, version step by version step
 - 🔐 **Real online mode**: players are verified with Mojang, and their real UUID, skin and IP reach Pumpkin through signed Velocity-style forwarding
-- 🎛️ **You choose who joins**: allow every version, a family like `1.21.*`, or a range like `1.21.5-26.3`, and deny specific ones
+- 🎛️ **You choose who joins**: allow every version, a family like `1.21.*`, or a range like `1.21.5-26.4`, and deny specific ones
 - 🧾 **Clear console logs**: every join and leave shows the player's version and address, including Bedrock players' version and device
 - 🧱 **Sensible stand-ins**: blocks, items and mobs an older client doesn't have appear as their closest match
 - 🖥️ **Clear startup banner**: the supported versions, ports and login mode at a glance, and every console line tagged `[Multiversion]`
@@ -69,7 +70,7 @@ language = "auto"             # console and kick messages: "auto" (English) or e
 pumpkin_compression = false   # true keeps Pumpkin compressing its local link (costs CPU)
 
 [versions]
-allow = ["*"]   # or e.g. ["1.21.*", "26.3"]
+allow = ["*"]   # or e.g. ["1.21.*", "26.4"]
 deny = []       # e.g. ["1.21"]
 
 [limits]
@@ -109,7 +110,7 @@ You can also change the public and backend ports, online mode, the server-list v
 - 1.17.x players see the same world as 1.18 players; the one disc they lack ("otherside") shows as another disc.
 - 1.18.x players see what 1.19 added as something older: mud as coarse dirt, mangrove wood as other wood, sculk as dark blocks, frogs as rabbits, wardens as iron golems, allays as vexes, each with its real name.
 - 1.19, 1.19.1 and 1.19.2 sign chat in a way newer versions cannot check, and 1.18 and older do not sign chat at all. Their messages are sent unsigned, other players' chat reaches them as plain server messages, and they cannot chat on a server that enforces secure chat.
-- Built for Pumpkin 0.2.2 (Minecraft 26.3, plugin API v0.1).
+- Built for Pumpkin 0.3.0 (Minecraft 26.4).
 
 ## Sources
 
