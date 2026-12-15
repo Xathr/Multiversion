@@ -39,7 +39,7 @@
 - ⚡ **Light on the CPU and memory**: chunks are translated about four times faster than in 0.5.0 and everything about a tenth faster again in 0.6.1, the recipe book is converted once per game version instead of once per player, packets a version step does not change are handed on without being copied, its own fast connection encryption (about 3.6 times quicker than before), server-list pings answered from a one-second cache, compression memory only for connections that need it, and Pumpkin's link to the plugin can skip compression
 - 🌍 **13 languages, and yours**: every message, in game and in the console, comes from a language file (English, German, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Russian, Turkish, Chinese). Add a language by dropping a file in the `lang` folder, with no code or config change. Messages take the game's colour codes (`&c`, `&l`, `&#ff8800`), can run over several lines, and take placeholders such as `{versions}`; a guide in the folder lists them all
 - 📈 **Works with perfmon**: with the [perfmon](https://market.pumpkinmc.org/plugin/ID0WVaaw) plugin installed, `/perf plugins` shows this plugin's memory, CPU use and open connections, with nothing to set up
-- 🪶 **Self-contained**: one `.wasm` file (about 3.2 MB) and one config file
+- 🪶 **Self-contained**: one `.wasm` file (about 3 MB) and one config file
 
 ![Console](https://raw.githubusercontent.com/Xathr/Multiversion/main/market/screenshot-console.png)
 
@@ -48,16 +48,16 @@
 ## Setup
 
 1. Put `Multiversion.wasm` in your server's `plugins/` folder and start the server.
-2. The plugin finds the port Pumpkin is on (the one your players use), then the console lists the four lines to change in `pumpkin.toml`, each with the heading it sits under. The same list is saved as `plugins/data/multiversion/pumpkin-settings.txt`.
+2. The console lists the four lines to change in `pumpkin.toml`, each with the heading it sits under. The same list is saved as `plugins/data/multiversion/pumpkin-settings.txt`.
 3. Stop the server, change those lines in `pumpkin.toml`, and start it again. The console prints `setup check passed`, or lists only the lines that are still wrong.
 
-It is the same on Linux and Windows. Players keep connecting to the port they always used; keep the local port Pumpkin moves to closed in your firewall. `pumpkin-settings.txt` names both ports for your server. Plugins can only write their own folder, which is why the `pumpkin.toml` edit is yours to make.
+It is the same on Linux and Windows. Players keep connecting to 25565; keep the local port Pumpkin moves to (25566) closed in your firewall. If your server uses another port, set it under `[listen]` in `plugins/data/multiversion/config.toml` first; `pumpkin-settings.txt` names both ports. Plugins can only write their own folder, which is why the `pumpkin.toml` edit is yours to make.
 
 ## Why Pumpkin moves to a second, local port
 
-Players still connect to your normal port, whichever it is, and nothing new has to be opened in your firewall. The plugin finds the port Pumpkin was on and listens there, translates, and passes the traffic to Pumpkin on a port only the server itself can reach (25566, or the next free one if that is taken).
+Players still connect to your normal port (25565 unless you set another), and nothing new has to be opened in your firewall. The plugin listens there, translates, and passes the traffic to Pumpkin on a port only the server itself can reach (25566).
 
-It works this way because the Pumpkin release this plugin is built for turns an older client away before any plugin sees its packets, so the plugin has to take the connections itself. Pumpkin is adding a way for plugins to translate packets inside the server, the way ViaVersion does on Paper. It is not part of a released plugin API yet. When it is, Multiversion can use it and the second port can go.
+It works this way because the plugin has to do each player's login itself. Pumpkin 0.3.0 can hand a plugin the packets of older clients inside the server, the way ViaVersion works on Paper, but not yet the encrypted login of those clients, which online-mode servers need. When it can, Multiversion can use it and the second port can go.
 
 ## Configuration
 
