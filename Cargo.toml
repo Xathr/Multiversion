@@ -13,7 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # Pinned to the same Pumpkin commit as build.sh
-pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", rev = "6f6321a824462476d958f854b29c11bf005e6993" }
+pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin.git", rev = "cf5fb335d8b040984b7f44e9d70f7da82b702e4a" }
 wasip3 = { version = "0.11", features = ["async-spawn"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

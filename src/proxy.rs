@@ -381,18 +381,26 @@ impl ProxyHandler {
     }
 }
 
-/// Runs the proxy until it is asked to stop. Started once, from a scheduled task; the sockets'
-/// tasks live inside it.
-pub async fn run() {
-    let Some(Unsend(Proxy { mut reactor, mut handler })) = PROXY.lock().unwrap_or_else(|p| p.into_inner()).take() else { return };
-    *STOP_HANDLE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Unsend(reactor.stop_handle()));
-    if STOP.load(Ordering::Relaxed) {
-        return;
+/// How long one slice of the proxy runs. Pumpkin runs a plugin's calls one at a time, so this is
+/// about how long anything else the plugin is asked to do (an event, a command) may have to wait.
+pub const SLICE_MS: u64 = 40;
+
+/// Runs the proxy for one slice. Called by a repeating task every server tick.
+pub async fn tick() {
+    // Taken out while it runs: a slice that starts before the last one is over finds nothing to do.
+    let taken = PROXY.lock().unwrap_or_else(|p| p.into_inner()).take();
+    let Some(Unsend(Proxy { mut reactor, mut handler })) = taken else { return };
+    let started = std::time::Instant::now();
+    reactor.run_slice(&mut handler, SLICE_MS).await;
+    handler.publish();
+    let stopped = reactor.stopped() || STOP.load(Ordering::Relaxed);
+    if stopped {
+        CONNECTIONS.store(0, std::sync::atomic::Ordering::Relaxed);
+        log::info(&crate::color::warn(&crate::i18n::console("console.proxy_stopped", &[])));
+    } else {
+        *PROXY.lock().unwrap_or_else(|p| p.into_inner()) = Some(Unsend(Proxy { reactor, handler }));
     }
-    reactor.run(&mut handler).await;
-    *STOP_HANDLE.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    CONNECTIONS.store(0, std::sync::atomic::Ordering::Relaxed);
-    log::info(&crate::color::warn(&crate::i18n::console("console.proxy_stopped", &[])));
+    let _ = started;
 }
 
 /// The setup steps still to do, and that players cannot join until then.
@@ -437,6 +445,7 @@ pub fn start(config: Config) -> Result<bool, String> {
         port_search: None,
         setup: crate::setup_check::Check::default(),
     };
+    *STOP_HANDLE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Unsend(reactor.stop_handle()));
     *PROXY.lock().unwrap_or_else(|p| p.into_inner()) = Some(Unsend(Proxy { reactor, handler }));
     Ok(true)
 }

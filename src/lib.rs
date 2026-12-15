@@ -248,6 +248,8 @@ mod plugin {
         }
 
         async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+            // A panic ends the plugin for good (Pumpkin stops its driver); say what it was.
+            std::panic::set_hook(Box::new(|info| crate::log::error(&format!("panic: {info}"))));
             let folder = context.get_data_folder();
             let path = format!("{folder}/config.toml");
             crate::config::set_folder(&folder);
@@ -333,10 +335,10 @@ mod plugin {
             );
             context.register_command(command.execute(UpdateCommand(None)), "update".to_string()).await;
             context.register_event_handler::<PlayerJoinEvent, _>(UpdateNotice, EventPriority::Lowest, false);
-            // Bind now; the proxy then runs in a task of its own, for as long as the plugin is loaded.
+            // Bind now; the proxy then runs a slice every server tick.
             if crate::proxy::start(config.clone()).map_err(|e| format!("multiversion: {e}"))? {
-                pumpkin_plugin_api::scheduler::schedule_delayed_task(1, |_server| async {
-                    crate::proxy::run().await;
+                pumpkin_plugin_api::scheduler::schedule_repeating_task(1, 1, |_server| async {
+                    crate::proxy::tick().await;
                 });
                 pumpkin_plugin_api::scheduler::schedule_repeating_task(40, 20, |_server| async {
                     introduce().await;
