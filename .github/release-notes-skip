@@ -2,3 +2,14 @@ Works behind a Velocity or Vine proxy
 Proxy support is taken out again
 Quick setup: four fixed pumpkin.toml lines that can be set before the first start; a private secret still works
 Setup goes back to a private, generated secret only: a secret everyone knows is too easy to expose
+Setup finds the port Pumpkin is on and keeps players on it, instead of assuming 25565
+Port search: a bounded number of connections at a time, each with a timeout
+Port finder off for now: setup assumes Pumpkin is on 25565
+Build for wasm32-wasip3
+Run the proxy in slices, one per server tick, on Pumpkin's latest
+README: setup without the port search, Pumpkin's latest commit
+Market listing: Pumpkin 0.3.0, setup on 25565
+Docs: 26.4 is the server version, built for Pumpkin 0.3.0
+Add the 26.4 to 26.3 conversion step
+Run on WASI 0.3, the only kind Pumpkin 0.3.0 loads
+Release 0.8.0
