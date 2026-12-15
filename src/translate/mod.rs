@@ -244,6 +244,34 @@ fn make_step(from: Version) -> Option<Box<dyn Translator>> {
     }
 }
 
+/// Registry entries name sounds by id, and a client stops loading its registries at one it does
+/// not have (a newer music disc, a newer mob's voice). Every such name anywhere in `tag` becomes
+/// the older sound the mapping gives for it, or, where there is none, a sound written out in
+/// place, which a client takes whatever its name.
+pub(crate) fn sounds_for_older(tag: &mut crate::proto::nbt::Tag, new: &'static table::Names, map: &table::Table, old: &'static table::Names) {
+    use crate::proto::nbt::Tag;
+    match tag {
+        Tag::String(id) => {
+            let Some(name) = id.strip_prefix("minecraft:") else { return };
+            let Some(index) = table::position(new, name) else { return };
+            if table::position(old, name).is_some() {
+                return;
+            }
+            match map.get(index as usize).copied().filter(|&to| to != 0).and_then(|to| old.get(to as usize)) {
+                Some(older) => *id = format!("minecraft:{older}"),
+                None => {
+                    let mut direct = Tag::compound();
+                    direct.insert("sound_id", Tag::String(std::mem::take(id)));
+                    *tag = direct;
+                }
+            }
+        }
+        Tag::List(items) => items.iter_mut().for_each(|item| sounds_for_older(item, new, map, old)),
+        Tag::Compound(fields) => fields.iter_mut().for_each(|(_, value)| sounds_for_older(value, new, map, old)),
+        _ => {}
+    }
+}
+
 /// A chain that starts at 26.3, for the tests whose packets are written in 26.3's layout.
 #[cfg(test)]
 pub(crate) fn chain_from_26_3(client: Version) -> Option<Chain> {
@@ -956,6 +984,91 @@ mod placed_painting {
         let mut w = Writer::new();
         w.varint(5).uuid(9).varint(painting + 1).f64(11.0).f64(65.0).f64(-7.0).u8(0).raw(&[0, 0, 0]).varint(3);
         assert!(native.repair_native(&Packet::new(v26_2::ids::new::ADD_ENTITY, w.into_inner())).is_none());
+    }
+
+    /// The picky chicken's voice exists in 26.3 but not 26.2, the flurry disc only in 26.4: a
+    /// 26.2 client must be sent neither name.
+    #[test]
+    fn registry_sounds_reach_26_2_as_sounds_it_has() {
+        use crate::proto::nbt::{self, Tag};
+        let mut sounds = Tag::compound();
+        sounds.insert("hurt_sound", Tag::String("minecraft:entity.chicken_picky.hurt".into()));
+        let mut variant = Tag::compound();
+        variant.insert("adult_sounds", sounds);
+        let mut disc = Tag::compound();
+        disc.insert("sound_event", Tag::String("minecraft:music_disc.flurry".into()));
+        for (registry, key, entry, path) in [("minecraft:chicken_sound_variant", "minecraft:picky", variant, vec!["adult_sounds", "hurt_sound"]), ("minecraft:jukebox_song", "minecraft:flurry", disc, vec!["sound_event"])] {
+            let mut w = Writer::new();
+            w.string(registry).varint(1).string(key).bool(true);
+            nbt::write(&mut w, &entry);
+            let mut chain = Chain::for_client(Version { protocol: 776 }).unwrap();
+            let out = chain.clientbound(State::Configuration, Packet::new(v26_3::ids::new::CONFIG_REGISTRY_DATA, w.into_inner())).unwrap();
+            assert_eq!(out.len(), 1, "{registry}");
+            let mut r = Reader::new(&out[0].payload);
+            assert_eq!((r.string().unwrap(), r.varint().unwrap(), r.string().unwrap(), r.bool().unwrap()), (registry, 1, key, true));
+            let tag = nbt::read(&mut r).unwrap();
+            let sound = path.iter().fold(&tag, |at, field| at.get(field).unwrap());
+            match sound {
+                Tag::String(id) => assert!(data_26_2::OLD_SOUND_NAMES.contains(&id.strip_prefix("minecraft:").unwrap()), "{registry}: {id}"),
+                direct => assert!(direct.get("sound_id").is_some(), "{registry}: {direct:?}"),
+            }
+        }
+    }
+
+    /// Pumpkin's own registry packets (each a 4-byte length and the payload, in the file
+    /// MULTIVERSION_REGISTRIES names) through the chain of every version: none may fail, and no
+    /// sound may be named that the client lacks, as far down as sounds are known by name here.
+    #[test]
+    #[ignore = "needs recorded registry packets in MULTIVERSION_REGISTRIES"]
+    fn recorded_registries_reach_every_version() {
+        use crate::proto::nbt::{self, Tag};
+        let Ok(path) = std::env::var("MULTIVERSION_REGISTRIES") else { return };
+        let bytes = std::fs::read(path).unwrap();
+        let mut packets = Vec::new();
+        let mut at = 0;
+        while at + 4 <= bytes.len() {
+            let len = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            packets.push(bytes[at + 4..at + 4 + len].to_vec());
+            at += 4 + len;
+        }
+        fn strings(tag: &Tag, out: &mut Vec<String>) {
+            match tag {
+                Tag::String(s) => out.push(s.clone()),
+                Tag::List(items) => items.iter().for_each(|t| strings(t, out)),
+                Tag::Compound(fields) => fields.iter().for_each(|(_, t)| strings(t, out)),
+                _ => {}
+            }
+        }
+        for known in KNOWN.iter().filter(|k| k.protocol != BACKEND.protocol) {
+            let mut chain = Chain::for_client(Version { protocol: known.protocol }).unwrap();
+            let mut registries = 0;
+            for payload in &packets {
+                let out = chain.clientbound(State::Configuration, Packet::new(v26_3::ids::new::CONFIG_REGISTRY_DATA, payload.clone())).unwrap_or_else(|e| panic!("{}: {e}", known.name));
+                for packet in out {
+                    registries += 1;
+                    if !matches!(known.protocol, 776 | 777) {
+                        continue;
+                    }
+                    let (new, old) = if known.protocol == 777 { (&data_26_3::NEW_SOUND_NAMES, &data_26_3::OLD_SOUND_NAMES) } else { (&data_26_3::NEW_SOUND_NAMES, &data_26_2::OLD_SOUND_NAMES) };
+                    let mut r = Reader::new(&packet.payload);
+                    let registry = r.string().unwrap().to_string();
+                    for _ in 0..r.varint().unwrap() {
+                        let key = r.string().unwrap().to_string();
+                        if r.bool().unwrap() {
+                            let mut found = Vec::new();
+                            strings(&nbt::read(&mut r).unwrap(), &mut found);
+                            for s in found {
+                                if let Some(name) = s.strip_prefix("minecraft:") {
+                                    let is_new_sound = new.contains(&name) && name.contains('.');
+                                    assert!(!is_new_sound || old.contains(&name), "{}: {registry}/{key} names {s}", known.name);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            println!("{}: {registries} registries", known.name);
+        }
     }
 
     /// Pumpkin writes a painting's variant as a registry entry (the id plus one, 0 meaning a

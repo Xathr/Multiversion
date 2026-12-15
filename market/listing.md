@@ -8,7 +8,7 @@ Copy each field into the Store Listing form at market.pumpkinmc.org.
 | Category | Utilities |
 | Pricing | Free |
 | Release channel | Beta |
-| Version | 0.8.0 |
+| Version | 0.8.1 |
 | Requires | Pumpkin 0.3.0 (Minecraft 26.4) |
 | Binary | `Multiversion.wasm` from the latest release of this repository (about 3 MB, under the 5 MB limit) |
 | Icon | `logo.png` (512×512) |

@@ -13,3 +13,4 @@ Docs: 26.4 is the server version, built for Pumpkin 0.3.0
 Add the 26.4 to 26.3 conversion step
 Run on WASI 0.3, the only kind Pumpkin 0.3.0 loads
 Release 0.8.0
+Version 0.8.1

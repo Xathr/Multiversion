@@ -364,6 +364,8 @@ impl World {
     }
 
     fn registry_entry(_items: &Items, key: &str, tag: &mut Tag) {
+        // sounds 26.3 added
+        super::super::sounds_for_older(tag, &d::NEW_SOUND_NAMES, &d::SOUNDS, &d::OLD_SOUND_NAMES);
         match key {
             "enchantment" => {
                 // Effect definitions were reworked (number providers, match_block...). Clients

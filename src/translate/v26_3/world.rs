@@ -389,6 +389,8 @@ impl World {
     }
 
     fn registry_entry(key: &str, tag: &mut Tag) {
+        // sounds 26.4 added (the flurry disc, the picky chicken's voice)
+        super::super::sounds_for_older(tag, &d::NEW_SOUND_NAMES, &d::SOUNDS, &d::OLD_SOUND_NAMES);
         if matches!(key, "dimension_type" | "worldgen/biome")
             && let Some(Tag::Compound(attrs)) = tag.get_mut("attributes")
         {
@@ -404,6 +406,59 @@ pub const REMOVED_REGISTRIES: &[&str] = &["block_sound_set", "dispense_behavior"
 mod tests {
     use super::*;
     use super::super::items::Dir;
+
+    /// What Pumpkin 0.3.0 sends for the two registries a 26.2 player's game stopped at.
+    #[test]
+    fn registry_sounds_26_3_lacks_are_replaced() {
+        fn entry(fields: &[(&str, &str)]) -> Tag {
+            let mut tag = Tag::compound();
+            for (name, value) in fields {
+                tag.insert(name, Tag::String((*value).to_string()));
+            }
+            tag
+        }
+        let mut payload = Writer::new();
+        payload.string("minecraft:jukebox_song").varint(2);
+        payload.string("minecraft:13").bool(true);
+        nbt::write(&mut payload, &entry(&[("sound_event", "minecraft:music_disc.13")]));
+        payload.string("minecraft:flurry").bool(true);
+        nbt::write(&mut payload, &entry(&[("sound_event", "minecraft:music_disc.flurry")]));
+        let (out, _) = World::registry_data(&payload.buf).unwrap();
+        let out = out.unwrap();
+        let mut r = Reader::new(&out);
+        assert_eq!((r.string().unwrap(), r.varint().unwrap()), ("minecraft:jukebox_song", 2));
+        // a disc 26.3 has keeps its sound
+        assert_eq!((r.string().unwrap(), r.bool().unwrap()), ("minecraft:13", true));
+        assert_eq!(nbt::read(&mut r).unwrap().get("sound_event").and_then(Tag::as_str), Some("minecraft:music_disc.13"));
+        // the new disc is still listed, with a sound 26.3 can load
+        assert_eq!((r.string().unwrap(), r.bool().unwrap()), ("minecraft:flurry", true));
+        let known = |sound: &Tag| match sound {
+            Tag::String(id) => d::OLD_SOUND_NAMES.contains(&id.strip_prefix("minecraft:").unwrap()),
+            direct => direct.get("sound_id").is_some(),
+        };
+        let flurry = nbt::read(&mut r).unwrap();
+        assert!(known(flurry.get("sound_event").unwrap()), "{flurry:?}");
+
+        // the picky chicken's voice, two levels down
+        let mut variant = Tag::compound();
+        variant.insert("adult_sounds", entry(&[("hurt_sound", "minecraft:entity.chicken_picky.hurt"), ("step_sound", "minecraft:entity.chicken_picky.step")]));
+        variant.insert("baby_sounds", entry(&[("hurt_sound", "minecraft:entity.baby_chicken.hurt")]));
+        let mut payload = Writer::new();
+        payload.string("minecraft:chicken_sound_variant").varint(1).string("minecraft:picky").bool(true);
+        nbt::write(&mut payload, &variant);
+        let out = World::registry_data(&payload.buf).unwrap().0.unwrap();
+        let mut r = Reader::new(&out);
+        r.string().unwrap();
+        r.varint().unwrap();
+        r.string().unwrap();
+        r.bool().unwrap();
+        let picky = nbt::read(&mut r).unwrap();
+        for sound in ["hurt_sound", "step_sound"] {
+            assert!(known(picky.get("adult_sounds").unwrap().get(sound).unwrap()), "{picky:?}");
+        }
+        assert_eq!(picky.get("baby_sounds").unwrap().get("hurt_sound").and_then(Tag::as_str), Some("minecraft:entity.baby_chicken.hurt"));
+        println!("flurry -> {:?}; picky hurt -> {:?}", flurry.get("sound_event"), picky.get("adult_sounds").unwrap().get("hurt_sound"));
+    }
 
     #[test]
     fn pack_unpack_roundtrip() {
