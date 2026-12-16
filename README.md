@@ -414,7 +414,7 @@ been checked by native speakers; corrections are welcome.
 
 ## Performance monitoring
 
-With [perfmon](https://github.com/Xathr/Perfmon) installed, `/perf plugins` shows this plugin's memory, how busy its proxy loop is and its open connections. Multiversion reports those numbers itself; nothing needs setting up. Its work runs beside the server tick, so perfmon shows it as CPU used, not as tick time.
+With [perfmon](https://github.com/Xathr/Perfmon) installed, `/perf plugins` shows this plugin's memory, how busy its proxy is and its open connections. Multiversion reports those numbers itself; nothing needs setting up. Its work runs beside the server tick, so perfmon shows it as CPU used, not as tick time.
 
 ## Build from source
 
@@ -429,7 +429,7 @@ cargo test --release   # native unit tests
 src/lib.rs            plugin entry (metadata, on_load, scheduled proxy task)
 src/config.rs         config.toml
 src/i18n.rs           language files: the built-in ones (lang/*.json) and the ones in the data folder
-src/net/reactor.rs    poll-based reactor over WASI 0.2 TCP sockets
+src/net/reactor.rs    TCP sockets over WASI 0.3, run in slices, as a queue of events
 src/proto/            varint/strings, NBT, framing (zlib, AES-CFB8), version table
 src/crypto.rs         RSA key pair, server hash, HMAC
 src/auth.rs           Mojang hasJoined over WASI HTTP
@@ -457,7 +457,7 @@ tools/shrink_wasm.py makes a built plugin about a tenth smaller with binaryen's 
 
 ## Speed
 
-To see where translation time goes, record the packets a 26.3 client receives and replay them
+To see where translation time goes, record the packets a 26.4 client receives and replay them
 through every version's translators:
 
 ```bash
@@ -465,17 +465,22 @@ MULTIVERSION_REPLAY=stream.bin cargo test --release replay -- --ignored --nocapt
 ```
 
 (the file format is described in `src/translate/replay_bench.rs`). Translating a whole join and
-45 seconds of play takes 5 to 80 ms depending on how many version steps the client is from 26.3.
+40 seconds of busy play (about 40,000 packets) takes roughly 90 to 300 ms, depending on how many
+version steps the client is from 26.4.
 In online mode most of the plugin's time goes on the connection encryption, which is why the
 plugin has its own AES (`src/proto/aes.rs`).
 
 ## Testing
 
 `cargo test` covers codecs, framing, crypto vectors and translator pieces. The full path was
-exercised against a debug Pumpkin build with a scripted client (`status`, offline login, and an
-online-mode login with RSA/AES against a stand-in session server) for both 26.3 and 26.2: login,
-configuration, and the first few hundred play packets translate without errors. A real 26.2 client
-has not been connected yet; see the main README for status.
+exercised against a debug build of Pumpkin 0.3.0 with scripted clients: the server-list ping, an
+offline login, and an online-mode login against a stand-in session server for every version from
+1.16 to 26.4 (RSA and AES for 26.3 and older, the key exchange for 26.4). Each reaches the game
+and receives play packets without a translation error. A recorded stream of about 40,000 of
+Pumpkin's packets also goes through every version's translators without error
+(`MULTIVERSION_REPLAY`, see Speed), as do its registry packets (`MULTIVERSION_REGISTRIES`).
+Scripted clients read packets without drawing anything, so what a player sees is only confirmed
+by real clients; please report anything that looks wrong.
 
 ## Sources
 

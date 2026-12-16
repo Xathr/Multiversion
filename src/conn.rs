@@ -78,7 +78,7 @@ pub enum Action {
     SendBackend(Vec<u8>),
     /// Open the backend connection.
     ConnectBackend,
-    /// Start a session check; the proxy registers the pollable.
+    /// Start a session check; the proxy runs it and calls `on_auth` with the outcome.
     StartAuth { username: String, server_hash: String, ip: Option<String> },
     /// Pumpkin's server-list reply, to reuse for pings in the next moment.
     CacheStatus(String),
@@ -458,6 +458,8 @@ impl Connection {
             self.phase = Phase::LoginAwaitKey;
             Ok(())
         } else {
+            // offline mode: the uuid follows from the name, whatever the client claimed
+            self.client_uuid = offline_uuid(&name);
             self.profile = Some(Profile { id: offline_uuid(&name), name, properties: Vec::new() });
             self.after_auth(shared, out);
             Ok(())
@@ -533,6 +535,8 @@ impl Connection {
                     return;
                 }
                 self.username = profile.name.clone();
+                // what the console shows from here on is who Mojang says this is
+                self.client_uuid = profile.id;
                 debug_log(out, || format!("{} verified by Mojang (uuid {})", profile.name, uuid_to_string(profile.id)));
                 self.profile = Some(profile);
                 if self.stream_keys.is_some() {
@@ -812,7 +816,7 @@ impl Connection {
     }
 
     fn relay_clientbound(&mut self, id: i32, payload: Vec<u8>, out: &mut Vec<Action>) -> Result<(), String> {
-        // Track state changes on the backend (26.3) side before translating.
+        // Track state changes on the backend (26.4) side before translating.
         let state_before = self.state;
         match (self.state, id) {
             (State::Configuration, ids::CONFIG_C_FINISH) => self.state = State::Play,
@@ -862,7 +866,7 @@ impl Connection {
     fn send_backend_packets(&mut self, translated: Vec<Packet>, out: &mut Vec<Action>) {
         let mut bytes = Vec::new();
         for p in translated {
-            // State changes are tracked on the backend (26.3) ids after translation.
+            // State changes are tracked on the backend (26.4) ids after translation.
             match (self.client_state, p.id) {
                 (State::Configuration, ids::CONFIG_S_FINISH) => {
                     self.client_state = State::Play;

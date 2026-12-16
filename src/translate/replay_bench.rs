@@ -6,7 +6,7 @@
 //! ```
 //!
 //! The file is a list of records: one byte of state (0 configuration, 1 play), the packet id and
-//! the payload length as big-endian i32, then the payload, as a 26.3 client receives them.
+//! the payload length as big-endian i32, then the payload, as a client on the server's own version receives them.
 
 use super::{Chain, Packet, State};
 use crate::proto::version::{Version, BACKEND, KNOWN};
@@ -37,6 +37,7 @@ fn replay() {
         let mut total = Duration::ZERO;
         let mut by_id: HashMap<i32, (Duration, u32)> = HashMap::new();
         let mut errors = 0;
+        let mut seen_errors = std::collections::HashSet::new();
         let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
         for _ in 0..rounds {
             let mut chain = Chain::for_client(Version { protocol: info.protocol }).unwrap();
@@ -54,6 +55,13 @@ fn replay() {
                     }
                 }
                 chain.take_replies();
+                // MULTIVERSION_ERRORS=1 lists what failed, each kind once
+                if let Err(e) = &result
+                    && std::env::var("MULTIVERSION_ERRORS").is_ok()
+                    && seen_errors.insert(format!("{state:?} {} {e}", pkt.id))
+                {
+                    println!("{:>8}  {state:?} packet {}: {e}", info.name, pkt.id);
+                }
                 errors += u32::from(result.is_err());
                 total += took;
                 if *state == State::Play {

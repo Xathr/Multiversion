@@ -10,7 +10,7 @@ pub struct Online {
     pub version: String,
 }
 
-/// The players in the game right now. The proxy loop keeps it up to date; the command reads it
+/// The players in the game right now. The proxy keeps it up to date; the command reads it
 /// from here because it can run while the loop is in the middle of a turn.
 static PLAYERS: Mutex<Vec<Online>> = Mutex::new(Vec::new());
 

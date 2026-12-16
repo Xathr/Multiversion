@@ -5,8 +5,8 @@
 //! ask for them with a message, `{"perfmon":1,"ask":"report"}`, and from a series of answers
 //! tell whether Multiversion is using much CPU, spiking or leaking memory.
 //!
-//! Multiversion's work is its proxy loop, which Pumpkin runs beside the server tick and which
-//! spends most of each turn waiting for network data. Only the time it is busy is counted, and
+//! Multiversion's work is its proxy, which Pumpkin runs in slices beside the server tick and which
+//! spends most of each slice waiting for network data. Only the time it is busy is counted, and
 //! the report says the work is off the tick (`"off_tick":true`): it uses CPU, it does not make
 //! ticks longer.
 

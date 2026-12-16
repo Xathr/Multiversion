@@ -118,8 +118,6 @@ struct Conn {
     tx: Option<StreamWriter<u8>>,
     sent: Option<FutureReader<Result<(), ErrorCode>>>,
     open: bool,
-    /// Whether this side opened the connection (to Pumpkin) rather than took it in.
-    outbound: bool,
     /// The writer has nothing more to do (it wrote everything and closed, or failed).
     writer_done: bool,
     /// How many of the reader and writer are running right now.
@@ -186,14 +184,14 @@ pub fn err(e: &ErrorCode) -> String {
     }
 }
 
-/// Lets go of a connection's parts: the socket first, then the streams and futures. (The host
-/// traps if a socket is dropped after the streams taken from it, but not the other way round.)
+/// Lets go of a connection's parts: the streams, then the futures that belong to them, then the
+/// socket.
 fn teardown(mut c: Conn) {
-    std::mem::forget(c.socket.take());
     drop(c.tx.take());
     drop(c.rx.take());
     drop(c.sent.take());
     drop(c.rx_result.take());
+    drop(c.socket.take());
 }
 
 impl Shared {
@@ -219,7 +217,6 @@ impl Shared {
                 tx: None,
                 sent: None,
                 open: false,
-                outbound: false,
                 writer_done: false,
                 tasks_running: 0,
             },
@@ -239,8 +236,8 @@ fn open_conn(shared: &Rc<RefCell<Shared>>, token: Token, socket: TcpSocket) {
         let Some(c) = s.conns.get_mut(&token) else {
             // closed while connecting
             drop(s);
-            drop(socket);
             drop((rx, rx_result, tx, sent));
+            drop(socket);
             return;
         };
         c.socket = Some(socket);
@@ -525,9 +522,6 @@ impl Reactor {
     pub fn connect(&mut self, addr: SocketAddr) -> Result<Token, String> {
         let socket = TcpSocket::create(family(addr)).map_err(|e| format!("connect {addr}: {}", err(&e)))?;
         let token = self.shared.borrow_mut().new_conn();
-        if let Some(c) = self.shared.borrow_mut().conns.get_mut(&token) {
-            c.outbound = true;
-        }
         let shared = self.shared.clone();
         let handle = wit_bindgen::spawn_local(async move {
             match socket.connect(to_wasi_addr(addr)).await {
@@ -581,17 +575,12 @@ impl Reactor {
         let Some(c) = s.conns.remove(&token) else { return };
         // Its tasks notice the connection is gone and let go of their streams.
         c.writer_signal.borrow_mut().notify();
-        drop(s);
-        let mut c = c;
-        // the socket goes now; the streams its tasks hold go when they notice
-        // Not dropped for now: Pumpkin's host stops the whole plugin when a socket that was used
-        // in an earlier call is dropped. Its streams are dropped, which closes the connection;
-        // the handle itself is left behind.
-        std::mem::forget(c.socket.take());
         if c.tasks_running > 0 {
-            self.shared.borrow_mut().graveyard.push(c);
+            // taken apart once they have (see `run_slice`): a socket goes after its streams
+            s.graveyard.push(c);
             return;
         }
+        drop(s);
         teardown(c);
     }
 
@@ -629,9 +618,11 @@ impl Reactor {
             id
         };
         let job = Unsend((self.shared.clone(), future));
-        pumpkin_plugin_api::scheduler::schedule_delayed_task(1, move |_server| {
+        pumpkin_plugin_api::scheduler::schedule_delayed_task(1, move |server| {
             let job = job; // the whole of it, not its parts
             async move {
+                // held to the end: see the note on the tasks in `on_load`
+                let _server = server;
                 let Unsend((shared, future)) = job;
                 let answer = future.await;
                 let mut s = shared.borrow_mut();

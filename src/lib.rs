@@ -2,7 +2,7 @@
 //!
 //! It runs a protocol-translating proxy *inside* the server process: it listens on the public
 //! port, speaks each client's own protocol version, verifies the player with Mojang, connects
-//! to Pumpkin's localhost listener as a 26.3 client and hands Pumpkin the real identity through
+//! to Pumpkin's localhost listener as a client of Pumpkin's own version and hands Pumpkin the real identity through
 //! Velocity-style forwarding (signed with a shared secret). Game packets flow through a chain of
 //! translators between the client's version and Pumpkin's.
 
@@ -236,8 +236,8 @@ mod plugin {
         }
 
         /// The one message Multiversion answers: a performance monitor asking for its numbers.
-        /// This can arrive while the proxy loop is waiting inside its turn, so it reads nothing
-        /// the loop holds on to: the counts it reports are kept beside it (`proxy::CONNECTIONS`).
+        /// The proxy is taken out of its place while a slice of it runs, so this reads nothing
+        /// of it: the counts it reports are kept beside it (`proxy::CONNECTIONS`).
         async fn handle_ipc_message(&self, _sender: String, message: Vec<u8>) -> Result<Vec<u8>, String> {
             if !crate::report::is_ask(&message) {
                 return Err("multiversion only answers {\"perfmon\":1,\"ask\":\"report\"}".into());
@@ -350,11 +350,16 @@ mod plugin {
             // Bind now; the proxy then runs a slice every server tick. While Pumpkin still holds
             // the players' port there is nothing to bind: stay loaded and say what to do.
             if !setup_needed && crate::proxy::start(config.clone()).map_err(|e| format!("multiversion: {e}"))? {
-                pumpkin_plugin_api::scheduler::schedule_repeating_task(1, 1, |_server| async {
+                // Each task keeps the `server` it is given until it ends. Pumpkin frees that
+                // handle's slot again after the call; let go of early, the slot could by then
+                // belong to a socket opened during the call, which would be freed in its place.
+                pumpkin_plugin_api::scheduler::schedule_repeating_task(1, 1, |server| async move {
                     crate::proxy::tick().await;
+                    drop(server);
                 });
-                pumpkin_plugin_api::scheduler::schedule_repeating_task(40, 20, |_server| async {
+                pumpkin_plugin_api::scheduler::schedule_repeating_task(40, 20, |server| async move {
                     introduce().await;
+                    drop(server);
                 });
             } else {
                 if setup_needed {

@@ -1,4 +1,4 @@
-//! The proxy loop: owns the reactor, maps sockets to connections, runs session checks.
+//! The proxy: owns the reactor, maps sockets to connections, runs session checks.
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs};
