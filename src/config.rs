@@ -434,7 +434,7 @@ pub fn port_of(address: &str) -> Option<u16> {
 }
 
 /// `address` with its port changed to `port`.
-fn with_port(address: &str, port: u16) -> String {
+pub fn with_port(address: &str, port: u16) -> String {
     match address.rsplit_once(':') {
         Some((host, _)) => format!("{host}:{port}"),
         None => format!("{address}:{port}"),

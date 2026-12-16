@@ -51,11 +51,11 @@
 2. The console lists the four lines to change in `pumpkin.toml`, each with the heading it sits under. The same list is saved as `plugins/data/multiversion/pumpkin-settings.txt`.
 3. Stop the server, change those lines in `pumpkin.toml`, and start it again. The console prints `setup check passed`, or lists only the lines that are still wrong.
 
-It is the same on Linux and Windows. Players keep connecting to 25565; keep the local port Pumpkin moves to (25566) closed in your firewall. If your server uses another port, set it under `[listen]` in `plugins/data/multiversion/config.toml` first; `pumpkin-settings.txt` names both ports. Plugins can only write their own folder, which is why the `pumpkin.toml` edit is yours to make.
+It is the same on Linux and Windows. Players keep connecting to the port they always used: the plugin reads it from Pumpkin and takes it over. Keep the local port Pumpkin moves to closed in your firewall; `pumpkin-settings.txt` names both ports for your server. Plugins can only write their own folder, which is why the `pumpkin.toml` edit is yours to make.
 
 ## Why Pumpkin moves to a second, local port
 
-Players still connect to your normal port (25565 unless you set another), and nothing new has to be opened in your firewall. The plugin listens there, translates, and passes the traffic to Pumpkin on a port only the server itself can reach (25566).
+Players still connect to your normal port, whichever it is, and nothing new has to be opened in your firewall. The plugin listens there, translates, and passes the traffic to Pumpkin on a port only the server itself can reach (25566, or the next free one if that is taken).
 
 It works this way because the plugin has to do each player's login itself. Pumpkin 0.3.0 can hand a plugin the packets of older clients inside the server, the way ViaVersion works on Paper, but not yet the encrypted login of those clients, which online-mode servers need. When it can, Multiversion can use it and the second port can go.
 

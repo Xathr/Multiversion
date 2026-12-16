@@ -44,9 +44,6 @@ struct ProxyHandler {
     roster: (u64, u64),
     /// The update check or download in progress, as the id the reactor reports it under.
     update: Option<u32>,
-    /// Setup steps waiting for the search for Pumpkin's port to end, and that search's id.
-    setup_waiting: Option<Vec<crate::config::Need>>,
-    port_search: Option<u32>,
     /// The check of Pumpkin's settings that runs once after start.
     setup: crate::setup_check::Check,
     /// New connections per address, for limits.max_connections_per_ip_per_10s.
@@ -121,19 +118,12 @@ impl ProxyHandler {
                 crate::color::good(&crate::i18n::console("console.setup_passed", &[])),
                 crate::color::dim(&crate::i18n::console("console.setup_passed_detail", &[("address", &self.backend_addr.to_string())]))
             )),
-            // Pumpkin is not on the backend address yet: find the port it is on first, so the
-            // steps name the one players use (see `tick`).
+            // Pumpkin is not answering on the backend address.
             Verdict::Needs(needs) if needs.contains(&crate::config::Need::Address) => {
                 // With Pumpkin out of reach its other settings cannot be checked; on a first
                 // setup they all still need changing, so all are listed, for one restart.
                 let _ = needs;
-                if crate::port_finder::ENABLED {
-                    let skip: Vec<u16> = [&self.config.listen.address, &self.config.backend.address].iter().filter_map(|a| crate::config::port_of(a)).collect();
-                    self.port_search = Some(reactor.spawn_external(async move { crate::port_finder::find(&skip).await }));
-                    self.setup_waiting = Some(crate::config::ALL_NEEDS.to_vec());
-                } else {
-                    print_setup_steps(&self.config, &crate::config::ALL_NEEDS);
-                }
+                print_setup_steps(&self.config, &crate::config::ALL_NEEDS);
             }
             Verdict::Needs(needs) => print_setup_steps(&self.config, &needs),
             Verdict::Unclear(why) => log::info(&crate::color::dim(&crate::i18n::console("console.setup_unclear", &[("reason", &why)]))),
@@ -296,14 +286,6 @@ impl ProxyHandler {
                     }
                     return;
                 }
-                if self.port_search == Some(id) {
-                    self.port_search = None;
-                    if let (Some(outcome), Some(needs)) = (reactor.take_external::<crate::port_finder::Outcome>(id), self.setup_waiting.take()) {
-                        let config = crate::port_finder::apply(outcome, &self.config);
-                        print_setup_steps(&config, &needs);
-                    }
-                    return;
-                }
                 if let Some(client) = self.auths.remove(&id) {
                     let Some(outcome) = reactor.take_external::<auth::AuthOutcome>(id) else { return };
                     let mut actions = Vec::new();
@@ -441,8 +423,6 @@ pub fn start(config: Config) -> Result<bool, String> {
         roster: (0, 0),
         rate: crate::ratelimit::ConnectionRate::default(),
         update: None,
-        setup_waiting: None,
-        port_search: None,
         setup: crate::setup_check::Check::default(),
     };
     *STOP_HANDLE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Unsend(reactor.stop_handle()));

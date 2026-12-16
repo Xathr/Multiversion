@@ -44,6 +44,7 @@
   "console.setup_each": "Chacune est déjà dans le fichier, sous le titre entre [crochets]. Enregistrez, puis démarrez le serveur.",
   "console.setup_file": "La même liste se trouve dans plugins/data/multiversion/pumpkin-settings.txt.",
   "console.pumpkin_port_found": "Pumpkin est sur le port {port} : les joueurs continuent de l'utiliser, et le plugin le reprend une fois ces lignes modifiées.",
+  "console.pumpkin_port_followed": "Pumpkin est maintenant sur le port {port}, pas celui de config.toml : le plugin l'utilise et config.toml a été mis à jour.",
   "console.listener": "listener : {reason}",
   "console.proxy_stopped": "proxy arrêté",
   "console.backend_not_local": "backend.address {address} n'est pas une adresse de bouclage : d'autres machines peuvent atteindre directement le port de Pumpkin, et seul le secret de transfert les empêche de se connecter sous n'importe quel nom. Utilisez 127.0.0.1 ou fermez ce port dans le pare-feu.",
