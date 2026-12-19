@@ -370,22 +370,47 @@ impl World {
         if REMOVED_REGISTRIES.contains(&key.as_str()) {
             return Ok((None, None));
         }
-        let mut w = Writer::new();
-        w.string(&registry);
         let n = r.varint()?;
         let biomes = (key == "worldgen/biome").then_some(n.max(0) as usize);
-        w.varint(n);
+        let mut entries = Vec::with_capacity(n.max(0) as usize);
         for _ in 0..n.max(0) {
-            w.string(r.string()?);
-            let present = r.bool()?;
-            w.bool(present);
-            if present {
-                let mut tag = nbt::read(&mut r)?;
-                Self::registry_entry(&key, &mut tag);
-                nbt::write(&mut w, &tag);
+            let name = r.string()?.to_string();
+            let mut tag = if r.bool()? { Some(nbt::read(&mut r)?) } else { None };
+            if !Self::keeps_test_entry(&key, &name, tag.as_ref()) {
+                continue;
+            }
+            if let Some(tag) = tag.as_mut() {
+                Self::registry_entry(&key, tag);
+            }
+            entries.push((name, tag));
+        }
+        let mut w = Writer::new();
+        w.string(&registry);
+        w.varint(entries.len() as i32);
+        for (name, tag) in &entries {
+            w.string(name);
+            w.bool(tag.is_some());
+            if let Some(tag) = tag {
+                nbt::write(&mut w, tag);
             }
         }
         Ok((Some(w.into_inner()), biomes))
+    }
+
+    /// Pumpkin lists its own game tests and the settings they run under. A client has no use for
+    /// them, and an older one cannot read the settings 26.4 added (clock times, newer game
+    /// rules), which stops it loading its registries at all. Only the game's own default
+    /// environment is kept, and the tests that run under it.
+    fn keeps_test_entry(key: &str, name: &str, tag: Option<&Tag>) -> bool {
+        match key {
+            "test_environment" => name.starts_with("minecraft:"),
+            "test_instance" => match tag.and_then(|t| t.get("environment")) {
+                Some(Tag::String(environment)) => environment.starts_with("minecraft:"),
+                Some(_) => false,
+                None => true,
+            },
+            _ => true,
+        }
     }
 
     fn registry_entry(key: &str, tag: &mut Tag) {
@@ -406,6 +431,42 @@ pub const REMOVED_REGISTRIES: &[&str] = &["block_sound_set", "dispense_behavior"
 mod tests {
     use super::*;
     use super::super::items::Dir;
+
+    /// Pumpkin's own test settings, which a 1.21.11 player's game could not read.
+    #[test]
+    fn pumpkins_test_settings_are_left_out() {
+        let text = |s: &str| Tag::String(s.to_string());
+        let mut environment = Tag::compound();
+        environment.insert("type", text("minecraft:all_of"));
+        let mut payload = Writer::new();
+        payload.string("minecraft:test_environment").varint(2);
+        for name in ["minecraft:default", "pumpkin:environment_with_function"] {
+            payload.string(name).bool(true);
+            nbt::write(&mut payload, &environment);
+        }
+        let out = World::registry_data(&payload.buf).unwrap().0.unwrap();
+        let mut r = Reader::new(&out);
+        assert_eq!((r.string().unwrap(), r.varint().unwrap(), r.string().unwrap()), ("minecraft:test_environment", 1, "minecraft:default"));
+
+        let instance = |environment: Tag| {
+            let mut tag = Tag::compound();
+            tag.insert("type", text("minecraft:function"));
+            tag.insert("environment", environment);
+            tag
+        };
+        let mut payload = Writer::new();
+        payload.string("minecraft:test_instance").varint(3);
+        for (name, tag) in [("minecraft:always_pass", instance(text("minecraft:default"))), ("pumpkin:inline_environment", instance(environment.clone())), ("pumpkin:referenced_environment", instance(text("pumpkin:environment_with_function")))] {
+            payload.string(name).bool(true);
+            nbt::write(&mut payload, &tag);
+        }
+        let out = World::registry_data(&payload.buf).unwrap().0.unwrap();
+        let mut r = Reader::new(&out);
+        assert_eq!((r.string().unwrap(), r.varint().unwrap(), r.string().unwrap()), ("minecraft:test_instance", 1, "minecraft:always_pass"));
+        assert!(r.bool().unwrap());
+        nbt::read(&mut r).unwrap();
+        assert!(r.is_empty());
+    }
 
     /// What Pumpkin 0.3.0 sends for the two registries a 26.2 player's game stopped at.
     #[test]
